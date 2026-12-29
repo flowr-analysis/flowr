@@ -1,4 +1,4 @@
-import { getOrSet, memoize } from '../../../../../util/collections/defaultmap';
+import { DefaultMap, getOrSet, memoize } from '../../../../../util/collections/defaultmap';
 import { uniqueArray } from '../../../../../util/collections/arrays';
 import { RNode } from '../../../../../r-bridge/lang-4.x/ast/model/model';
 import { RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -21,6 +21,7 @@ import { BuiltInProcName } from '../../../../environments/built-in-proc-name';
 import { MatchArgs } from '../../../../graph/match-args';
 import { Dataflow } from '../../../../graph/df-helper';
 import { ReachSummaries } from '../../../../../util/fixpoint';
+import { BitSet } from '../../../../../util/bits';
 import { Monoid } from '../../../../../util/monoid';
 import { RoleInParent } from '../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 
@@ -37,6 +38,8 @@ export interface ForceSites {
 		linked?: Set<NodeId>
 		/** the functions run by what these sites force whose free reads are linked already */
 		run?:    WeakMap<NodesByName, Set<NodeId>>
+		/** the writes linked to the sites already, as many expressions call the functions making them */
+		writes?: Set<NodeId>
 	}
 }
 
@@ -235,16 +238,34 @@ export const Deferred = {
 		/* a write within a callee happens at its call, and one no force precedes or none follows cannot lie between two */
 		const writes = [...read].flatMap(d => [d, ...Dataflow.targetsOf(graph, d, EdgeType.SideEffectOnCall)])
 			.filter(w => (reach.before ??= reachableTo(cfg, sites)).has(w) && (reach.after ??= reachableFrom(cfg, sites)).has(w));
-		const before = writes.length === 0 ? [] : sites.map(site => reachableTo(cfg, [site]));
-		for(const site of writes.length === 0 ? [] : sites) {
-			const after = reachableFrom(cfg, [site]);
-			const between = writes.filter(write => after.has(write));
-			/* a read passed to a call (`if(u) print(x)`) does not carry all its conditions, what encloses it does */
-			const around = [site, ...RNode.iterateParents(idMap.get(site), idMap).map(n => n.info.id)];
-			const needed = [site, ...around.flatMap(id => graph.getVertex(id)?.cds?.map(cd => cd.id) ?? [])];
-			for(const later of sites.filter((l, at) => l !== site && between.some(write => before[at].has(write)))) {
-				for(const target of needed) {
-					graph.addEdge(later, target, EdgeType.Reads);
+		if(writes.length === 0) {
+			return;
+		}
+		const numbers = new Map(writes.map((write, i) => [write, i]));
+		const own = (id: NodeId) => {
+			const number = numbers.get(id);
+			return number === undefined ? undefined : BitSet.of(number);
+		};
+		const writesAfter = new ReachSummaries<NodeId, BitSet>(id => cfg.successors(id), own, BitSet.monoid);
+		const writesBefore = new ReachSummaries<NodeId, BitSet>(id => cfg.predecessors(id), own, BitSet.monoid);
+		const later = Map.groupBy(sites, site => writesBefore.of(site));
+		for(const [after, earlier] of Map.groupBy(sites, site => writesAfter.of(site))) {
+			/* what a read after the writes needs, by the sites that need it as well, which often sit under the same conditions */
+			const needed = new DefaultMap<NodeId, Set<NodeId>>(() => new Set());
+			for(const site of earlier) {
+				needed.get(site).add(site);
+				/* a read passed to a call (`if(u) print(x)`) does not carry all its conditions, what encloses it does */
+				for(const around of [idMap.get(site), ...RNode.iterateParents(idMap.get(site), idMap)]) {
+					for(const { id } of graph.getVertex(around?.info.id ?? site)?.cds ?? []) {
+						needed.get(id).add(site);
+					}
+				}
+			}
+			for(const site of later.entries().filter(([before]) => (after & before) !== 0n).flatMap(([, sites]) => sites)) {
+				for(const [target, by] of needed.entries()) {
+					if(by.size > 1 || !by.has(site)) {
+						graph.addEdge(site, target, EdgeType.Reads);
+					}
 				}
 			}
 		}
@@ -317,17 +338,17 @@ export const Deferred = {
 			if(writes) {
 				/* a write of the bound name replaces the binding, so a read it definitely reaches sees only it */
 				const shadows = forces !== undefined && name === bindingName && graph.getVertex(node)?.cds === undefined;
-				let seen = false;
+				const linked = reach.writes ??= new Set();
 				for(const use of reachedByAForceNamed(name)) {
 					if(own.has(use)) {
 						continue;
 					}
 					graph.addEdge(use, node, EdgeType.Reads);
 					/* the write only happens because a force runs it, which is linked once however many uses see it */
-					for(const site of seen ? [] : forces?.sites ?? []) {
+					for(const site of linked.has(node) ? [] : forces?.sites ?? []) {
 						graph.addEdge(node, site, EdgeType.Reads);
 					}
-					seen = true;
+					linked.add(node);
 					if(shadows && alwaysAfterAForce(use)) {
 						graph.removeEdgeType(use, forces.binding, EdgeType.Reads);
 					}

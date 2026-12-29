@@ -99,7 +99,7 @@ export function processTryCatch<OtherInfo>(
 	/* an error may carry any class (`errorCondition(class = "my")`), so a handler of a class the block may signal catches it */
 	const catchesError = aborts && (error === undefined || namesAnErrorHandler(args) || otherHandlers.some(h => !SessionConditionClasses.has(Identifier.getName(h.name)) && runs(Identifier.getName(h.name))));
 	/* a handler of another class runs once something in the block signals such a condition, an exiting one leaves the block there */
-	const sitesOf = (condition: Identifier, link: boolean) => blockAst === undefined ? [] : signalSites(blockAst, Identifier.getName(condition), info.graph, data, link);
+	const sitesOf = (condition: Identifier, link: boolean) => blockAst === undefined ? [] : [...signalSites([blockAst], Identifier.getName(condition), info.graph, data, link)];
 	const signaled = new Set(aborts ? otherHandlers.flatMap(({ name: condition }) => sitesOf(condition, true)) : []);
 	/* a calling handler decides what a signal does as well (`invokeRestart("muffleWarning")`), so what signals stays with the construct */
 	for(const site of aborts ? [] : otherHandlers.flatMap(({ name: condition }) => sitesOf(condition, false))) {
@@ -303,22 +303,21 @@ export function linkHandlersToSignalSites<OtherInfo>(graph: DataflowGraph, envir
 		for(const { nodeId: arg, name: condition } of blocks.length === 0 ? [] : otherHandlers) {
 			/* a call reads what signals within an argument it passes on to the block, which the handler sees */
 			const passed = Dataflow.targetsOf(graph, arg, EdgeType.Calls).length === 0 ? [] : forced.flatMap(f => {
-				const sites = signalSites(f as RNode<OtherInfo & ParentInformation>, Identifier.getName(condition), graph,
+				const sites = signalSites([f as RNode<OtherInfo & ParentInformation>], Identifier.getName(condition), graph,
 					{ ...data, environment: graph.getVertex(f.info.id)?.environment ?? environment }, config.aborts ?? true);
 				for(const call of Dataflow.sourcesOf(graph, f.info.id, EdgeType.Argument)) {
 					for(const site of sites) {
 						edges.add(call, site, EdgeType.Reads);
 					}
 				}
-				return sites;
+				return [...sites];
 			});
 			for(const handler of Dataflow.targetsOf(graph, arg, EdgeType.Calls)) {
 				const writes = Dataflow.sourcesOf(graph, handler, EdgeType.SideEffectOnCall);
 				/* no construct encloses what signals to a handler of the session, so each site that may runs it */
 				const runs = config.block === undefined ? Dataflow.callTargetsOf(handler, graph).filter(t => DfgVertex.isFunctionDefinition(graph.getVertex(t))) : [];
 				const at = graph.getVertex(handler)?.environment;
-				/* a site reached along several paths is listed once per path, which for a handler of the session is thousands of times */
-				const sites = (writes.length === 0 && runs.length === 0) || at === undefined ? [] : new Set(blocks.flatMap(b => signalSites(b as RNode<OtherInfo & ParentInformation>, Identifier.getName(condition), graph, { ...data, environment: at }, false)).concat(passed));
+				const sites = (writes.length === 0 && runs.length === 0) || at === undefined ? [] : signalSites(blocks as RNode<OtherInfo & ParentInformation>[], Identifier.getName(condition), graph, { ...data, environment: at }, false).union(new Set(passed));
 				for(const site of sites) {
 					if(writes.length > 0) {
 						edges.add(handler, site, EdgeType.Reads);

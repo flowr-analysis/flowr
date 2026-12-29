@@ -6,7 +6,7 @@ import { convertFnArguments } from '../common';
 import { ControlFlow } from '../../../../control-flow';
 import { ControlDependency, type ExitPoint, type DataflowInformation, ExitPointType, happensInEveryBranch, overwriteExitPoints } from '../../../../../info';
 import { readEnvironmentContents } from './built-in-envir-utils';
-import { accessedFieldName, calleeNamesOf, fieldAccessesThrough, functionsRunIn, linkFieldWritesOnCall, LinkedFieldWrites, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
+import { accessedFieldName, calleeNamesOf, type FieldAccess, fieldAccessesThrough, functionsRunIn, linkFieldWritesOnCall, LinkedFieldWrites, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
 import { valueEntryPointOf } from './built-in-assignment';
 import { CallerFrameLinks, deferredEnvOps, linkCallerFrameWrites } from './built-in-deferred-env-ops';
 import { processAsDefault } from '../known-call-handling';
@@ -1393,6 +1393,8 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 	const seenAt = new DefaultMap<ReadonlySet<NodeId>, Map<string, SeenAtCalls>>(() => new Map());
 	/* every call sees bindings of the same few functions, and the edges added here leave from the read and the calls, which a walk for the functions a binding holds only passes through to what they return */
 	const methodsOf = memoize((d: NodeId) => linkedFunctionIds(new Set([d]), graph));
+	/* reads of a name with the same accesses link the same */
+	const linkedThrough = new DefaultMap<SeenAtCalls['holding'], Set<readonly FieldAccess[]>>(() => new Set());
 	const accessesThrough = memoize((read: NodeId) => graph.idMap === undefined ? [] : fieldAccessesThrough(read, graph));
 	const superWritesOf = memoize((definition: NodeId) => {
 		const fn = graph.getVertex(definition);
@@ -1433,9 +1435,11 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 		for(const nodeId of definitions) {
 			graph.addEdge(read.nodeId, nodeId, EdgeType.Reads);
 		}
-		for(const [call, nodeId, envState] of holding) {
-			if(graph.idMap !== undefined) {
-				linkFieldWritesOnCall(graph, call, undefined, read.nodeId, nodeId, envState, graph.idMap, accessesThrough(read.nodeId), linkedFields);
+		const accesses = holding.length === 0 ? [] : accessesThrough(read.nodeId);
+		if(accesses.length > 0 && graph.idMap !== undefined && !linkedThrough.get(holding).has(accesses)) {
+			linkedThrough.get(holding).add(accesses);
+			for(const [call, nodeId, envState] of holding) {
+				linkFieldWritesOnCall(graph, call, undefined, read.nodeId, nodeId, envState, graph.idMap, accesses, linkedFields);
 			}
 		}
 		/* a function nothing calls runs, if at all, once the code is done */

@@ -1,12 +1,13 @@
 import { assert, describe, it } from 'vitest';
 import { withTreeSitter } from '../../_helper/shell';
-import { getAllLinkedFunctionDefinitions } from '../../../../src/dataflow/internal/linker';
+import { getAllLinkedFunctionDefinitions, sharedFunctionWalks } from '../../../../src/dataflow/internal/linker';
 import { label } from '../../_helper/label';
 import { NodeId } from '../../../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SlicingCriterion } from '../../../../src/slicing/criterion/parse';
 import { Dataflow } from '../../../../src/dataflow/graph/df-helper';
 import { EdgeType } from '../../../../src/dataflow/graph/edge';
 import { analyze } from '../../_helper/analyzer';
+import { FlowrConfig } from '../../../../src/config';
 
 describe('Linked Function Definitions', withTreeSitter(ts => {
 	function expectLinkedFns(lab: string, code: string, expect: Record<string, { fns?: string[], bi?: string[] }>) {
@@ -82,9 +83,9 @@ example <- ggp("example", a,
 	});
 
 	describe('while linking changes the graph', () => {
-		/** a chain of aliases of the first of two functions, with more than a thousand of them, a walk gives up on telling calls apart */
-		async function chain(length = 100) {
-			const a = await analyze(ts, `f1 <- function() 1\ng <- function() 2\nw <- 3\n${Array.from({ length }, (_, i) => `f${i + 2} <- f${i + 1}`).join('\n')}`);
+		/** a chain of aliases of the first of two functions, with more steps than `solver.limits.contextSensitiveSteps`, a walk gives up on telling calls apart */
+		async function chain(length = 20, config = FlowrConfig.default()) {
+			const a = await analyze(ts, `f1 <- function() 1\ng <- function() 2\nw <- 3\n${Array.from({ length }, (_, i) => `f${i + 2} <- f${i + 1}`).join('\n')}`, { config });
 			const graph = (await a.dataflow()).graph;
 			const idMap = (await a.normalize()).idMap;
 			const id = (criterion: SlicingCriterion) => SlicingCriterion.tryParse(criterion, idMap) as NodeId;
@@ -99,6 +100,10 @@ example <- ggp("example", a,
 				graph.addEdge(id('1@f1'), id('3@w'), EdgeType.Reads);
 				assert.sameMembers(Array.from(ask()[0], l => l.id), [id('1@function'), id('2@function')]);
 			});
+		});
+		it('shared walks find the same once they may keep no more', async() => {
+			const { graph, id } = await chain(200, FlowrConfig.setInConfig(FlowrConfig.default(), 'solver.limits', { sharedWalkStates: 10 }));
+			assert.deepStrictEqual(Array.from(sharedFunctionWalks(graph).resolve(new Set([id('203@f201')]))[0], l => l.id), [id('1@function')]);
 		});
 		it('a walk is done anew once something it visited changes', async() => {
 			const { graph, id, ask } = await chain();

@@ -29,7 +29,7 @@ import { uniqueArray } from './util/collections/arrays';
 import { SecureMode } from './util/secure-mode';
 import type { BrandedNamespace } from './dataflow/environments/identifier';
 import { CacheScope, GlobalCaches } from './util/global-caches';
-import { DataflowLimits, type DataflowLimitValues } from './dataflow/limits';
+import { DataflowLimits, type DataflowLimitValues, DefaultLimits } from './dataflow/limits';
 
 /** Marks an option that decides what flowR executes or loads, it is dropped from untrusted configs (see {@link FlowrConfig.fromFile}). */
 function securitySensitive<T extends Joi.Schema>(schema: T): T {
@@ -746,6 +746,7 @@ export const FlowrConfig = {
 			defaultEngine: 'tree-sitter',
 			solver:        {
 				variables:         VariableResolve.Alias,
+				limits:            { ...DefaultLimits },
 				evalStrings:       true,
 				trackEnvironments: true,
 				sigdb:             { enabled: true, loadProjectDependencies: true, eagerlyLoad: false, eagerlyLoadExports: false, blobCacheBudgetMb: 16, assumedRVersion: 'auto', linkBaseR: false, linkDescriptionDependencies: false, linkBaseRCalls: false, linkPackageCalls: false, warmInBackground: false, additionalPaths: [], autoSync: false, versionSelection: VersionSelection.Newest, versionOverrides: {}, installedLibrary: { enabled: false, paths: [], useEnvironment: true, useProjectLibrary: true, maxDepth: 3, packages: [] }, onDemand: { enabled: false } },

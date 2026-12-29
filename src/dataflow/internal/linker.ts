@@ -1563,6 +1563,10 @@ export class LinkedFunctionResolver {
 	/** The states the walk goes on to from `state`, none for a built-in or function definition it ends at. */
 	private expand(state: number): readonly number[] {
 		const [id, viaAccess, call, region] = this.states[state];
+		if(this.states.length > limits.sharedWalkStates) {
+			this.ends.set(state, this.walks.endsFrom(this.walks.stateOf(id, viaAccess)));
+			return [];
+		}
 		if(region !== undefined) {
 			const { within, leaving } = this.expandRegion(region);
 			return [...within.map(r => this.outerOf(r)), ...leaving];

@@ -6,7 +6,8 @@ export const DataflowLimits = {
 	dotsExpansions:         [16, 'How many argument lists the dots handed on through calls may stand for before the binding is unknown.'],
 	instanceFlow:           [64, 'How many vertices the walk for the holders of an instance visits before it settles for what it found.'],
 	pairsOfUses:            [4096, 'With more pairs than this of a read and a write of an environment, or of a write and a call running it, all of them go through the first write.'],
-	contextSensitiveSteps:  [1024, 'How many steps the walk for the functions a value may be takes with the calls it is in before it forgets them. Without the calls, a visit covers them all, which reaches the same functions and maybe more, so the walk stays sound.'],
+	contextSensitiveSteps:  [128, 'How many steps the walk for the functions a value may be takes with the calls it is in before it forgets them. Without the calls, a visit covers them all, which reaches the same functions and maybe more, so the walk stays sound.'],
+	sharedWalkStates:       [50_000, 'How many vertices, each counted once per call it is reached in, the walks for functions shared by all calls keep. Beyond that they forget the calls as well, which bounds their memory.'],
 	nameBindingSteps:       [2000, 'How many nodes answering whether a name is bound may look at.'],
 	dispatchContexts:       [64, 'How many contexts of calls a dispatch is decided for on its own, beyond that all of them share one decision.'],
 	dispatchContextDepth:   [3, 'How many calls deep the contexts of a dispatch go, the call of the function holding it the first.'],
@@ -40,12 +41,15 @@ export const DataflowLimits = {
 /** The limits in `solver.limits` of the {@link FlowrConfig}, see {@link DataflowLimits} for what each of them bounds. */
 export type DataflowLimitValues = { -readonly [Limit in keyof typeof DataflowLimits]: number };
 
-/** The limits of the analysis running, see {@link useLimitsOf}. */
-export const limits = Object.fromEntries(Object.entries(DataflowLimits).map(([limit, [value]]) => [limit, value])) as Readonly<DataflowLimitValues>;
+/** The limits {@link FlowrConfig.default} starts from. */
+export const DefaultLimits = Object.fromEntries(Object.entries(DataflowLimits).map(([limit, [value]]) => [limit, value])) as Readonly<DataflowLimitValues>;
+
+/** The limits the config of the running analysis states, see {@link useLimitsOf}. */
+export const limits: Readonly<DataflowLimitValues> = { ...DefaultLimits };
 
 /** Has everything from here on keep to the limits of `config`, with the defaults for those it does not state. */
 export function useLimitsOf(config: FlowrConfig | undefined): void {
-	for(const [limit, [value]] of Object.entries(DataflowLimits)) {
-		(limits as DataflowLimitValues)[limit as keyof DataflowLimitValues] = config?.solver.limits?.[limit as keyof DataflowLimitValues] ?? value;
+	for(const limit of Object.keys(DefaultLimits) as (keyof DataflowLimitValues)[]) {
+		(limits as DataflowLimitValues)[limit] = config?.solver.limits?.[limit] ?? DefaultLimits[limit];
 	}
 }

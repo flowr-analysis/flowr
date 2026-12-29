@@ -248,8 +248,10 @@ export const Quoted = {
 				forcedBy.get({ cfg: flow, sites, binding }).add(promise);
 			}
 		}
+		let readBy: ReturnType<typeof Deferred.definitionsReadBy> | undefined;
 		for(const [forces, forced] of forcedBy.entries()) {
-			Deferred.keepEarlierForces(graph, forced, forces, namesOnce().called, idMap);
+			readBy ??= Deferred.definitionsReadBy(graph, namesOnce().called);
+			Deferred.keepEarlierForces(graph, forced, forces, namesOnce().called, readBy, idMap);
 		}
 		for(const at of evaluated) {
 			Nse.unmark(graph, at);

@@ -416,6 +416,7 @@ export interface FieldAccess {
 /** Every {@link FieldAccess} on the holders of a value. */
 class FieldAccesses extends HolderPicks<FieldAccess> {
 	private readonly writes = new WeakMap<readonly FieldAccess[], WritesByFunction>();
+	private readonly linked = new WeakMap<readonly FieldAccess[], Map<REnvironmentInformation | undefined, readonly FieldAccess[]>>();
 
 	protected pick(read: NodeId): FieldAccess | undefined {
 		const idMap = this.graph.idMap;
@@ -429,6 +430,14 @@ class FieldAccesses extends HolderPicks<FieldAccess> {
 	/** The writes of the accesses by the function they are in, the same map whenever asked for the same accesses. */
 	public writesOf(accesses: readonly FieldAccess[], idMap: AstIdMap): WritesByFunction {
 		return getOrSet(this.writes, accesses, () => writesByFunction(accesses, idMap));
+	}
+
+	/** Those of the accesses that write, or read a field which `envState` binds, as thousands of calls ask for the same few environments. */
+	public linkedIn(accesses: readonly FieldAccess[], envState: REnvironmentInformation | undefined, idMap: AstIdMap): readonly FieldAccess[] {
+		const known = getOrSet(this.linked, accesses, () => new Map<REnvironmentInformation | undefined, readonly FieldAccess[]>());
+		return getOrSet(known, envState, () => accesses.filter(({ read, write }) =>
+			write !== undefined || (envState !== undefined && fieldBoundIn(accessOf(read, idMap), envState) !== undefined)
+		));
 	}
 }
 
@@ -478,7 +487,7 @@ function addAnew<T>(set: Set<T>, value: T): boolean {
 
 /** The call `id` of `fnId` (or, without it, of a function which leads there) writes the fields of the environment `binding` holds through every alias of `start`. */
 export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: NodeId | undefined, start: NodeId, binding: NodeId, envState: REnvironmentInformation | undefined, idMap: AstIdMap, accesses = fieldAccessesThrough(start, graph), linked = new LinkedFieldWrites()): void {
-	for(const { read, write } of linked.linksAnew(id, binding, envState, accesses) ? accesses : []) {
+	for(const { read, write } of linked.linksAnew(id, binding, envState, accesses) ? graph.view(FieldAccesses).linkedIn(accesses, envState, idMap) : []) {
 		if(envState !== undefined && linked.bindsAnew(id, read, envState)) {
 			bindAccessedField(graph, read, envState, idMap, id);
 		}
@@ -1909,11 +1918,15 @@ function accessOf(readId: NodeId, idMap: AstIdMap): RAccess<ParentInformation> |
 /** An access `x$f` written where `x` was still open reads the field of whatever `x` is bound to once that binding is known, so binding the read at `readId` to a definition holding `envState` links the access to that field. */
 export function bindAccessedField(graph: DataflowGraph, readId: NodeId, envState: REnvironmentInformation, idMap: AstIdMap, call?: NodeId): void {
 	const access = accessOf(readId, idMap);
-	if(access === undefined) {
-		return;
+	if(access !== undefined) {
+		linkFieldReads(graph, access.info.id, fieldBoundIn(access, envState), true, call);
 	}
-	const fieldName = accessedFieldName(RArgument.valueOf(access.access[0]), RAccess.isNamed(access));
-	linkFieldReads(graph, access.info.id, fieldName ? envState.current.memory.get(fieldName) : undefined, true, call);
+}
+
+/** What `envState` binds the field to that `access` names. */
+function fieldBoundIn(access: RAccess<ParentInformation> | undefined, envState: REnvironmentInformation): readonly IdentifierDefinition[] | undefined {
+	const field = access && accessedFieldName(RArgument.valueOf(access.access[0]), RAccess.isNamed(access));
+	return field ? envState.current.memory.get(field) : undefined;
 }
 
 /** The factory that creates and returns only `closure`, calling only known built-ins and not reflecting on its frame, with the names its frame binds. */

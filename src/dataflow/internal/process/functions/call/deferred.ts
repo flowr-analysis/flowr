@@ -135,13 +135,17 @@ function calledBy(graph: DataflowGraph, id: NodeId): readonly Required<DataflowG
 /** The calls and uses in the body of a function, which stay the same however they are linked. */
 interface FunctionBody {
 	readonly calls: readonly NodeId[]
-	readonly uses:  readonly NodeId[]
+	/** by the name they read */
+	readonly uses:  ReadonlyMap<BrandedIdentifier, readonly NodeId[]>
 }
 
 function bodyOf(graph: DataflowGraph, fn: NodeId): FunctionBody {
 	const vertex = graph.getVertex(fn);
 	const within = DfgVertex.isFunctionDefinition(vertex) ? [...vertex.subflow.graph] : [];
-	return { calls: within.filter(id => DfgVertex.isFunctionCall(graph.getVertex(id))), uses: within.filter(id => DfgVertex.isUse(graph.getVertex(id))) };
+	return {
+		calls: within.filter(id => DfgVertex.isFunctionCall(graph.getVertex(id))),
+		uses:  Map.groupBy(within.filter(id => DfgVertex.isUse(graph.getVertex(id))), id => Identifier.getName(Identifier.make(NodeId.recoverBareName(id, graph.idMap) ?? '')))
+	};
 }
 
 /** Whether the use in the body of `fn` reads what is bound outside of it. */
@@ -211,7 +215,7 @@ export const Deferred = {
 		const definitionsOf = (reads: readonly NodeId[]) => reads.flatMap(read => Dataflow.targetsOf(graph, read, EdgeType.Reads)).filter(d => DfgVertex.isVariableDefinition(graph.getVertex(d)));
 		const summaries = new ReachSummaries<NodeId, ReadonlySet<NodeId>>(
 			fn => new Set(bodyOf(fn).calls.flatMap(called).map(f => f.id)),
-			fn => new Set(definitionsOf(bodyOf(fn).uses.filter(use => readsFromOutside(graph, use, fn)))),
+			fn => new Set(definitionsOf([...bodyOf(fn).uses.values()].flat().filter(use => readsFromOutside(graph, use, fn)))),
 			Monoid.set()
 		);
 		return memoize(expr => {
@@ -378,11 +382,12 @@ export const Deferred = {
 			for(const f of calls.flatMap(index.called)) {
 				running.add(f.id);
 			}
-			const visibleHere = memoize((name: BrandedIdentifier) => seenByAForceNamed(name).filter(d => visibleFrom(fn, d, graph, idMap)));
-			for(const use of uses) {
-				const definitions = visibleHere(Identifier.getName(Identifier.make(NodeId.recoverBareName(use, idMap) ?? '')));
-				for(const definition of definitions.length > 0 && readsFromOutside(graph, use, fn) ? definitions : []) {
-					reads.add(use, definition, EdgeType.Reads);
+			for(const [name, named] of uses) {
+				const definitions = seenByAForceNamed(name).filter(d => visibleFrom(fn, d, graph, idMap));
+				for(const use of definitions.length === 0 ? [] : named.filter(u => readsFromOutside(graph, u, fn))) {
+					for(const definition of definitions) {
+						reads.add(use, definition, EdgeType.Reads);
+					}
 				}
 			}
 		}

@@ -224,44 +224,41 @@ export const Deferred = {
 		return reads.filter(r => first.has(r)).concat(calls);
 	},
 
-	/** The variable definitions a function, and whatever it calls, reads from outside, worked out once per function as long as the graph gains no reads of variables. */
-	definitionsReadBy(this: void, graph: DataflowGraph, called: NameIndex['called']): (fn: NodeId) => ReadonlySet<NodeId> {
+	/**
+	 * The variable definitions an expression, and whatever it calls, reads from outside, as sets that functions calling each other share.
+	 * Worked out once per expression and function, as long as the graph gains no reads of variables.
+	 */
+	definitionsReadBy<Info>(this: void, graph: DataflowGraph, called: NameIndex['called'], idMap: AstIdMap<Info & ParentInformation>): (expr: NodeId) => ReadonlySet<ReadonlySet<NodeId>> {
+		const definitionsOf = (reads: readonly NodeId[]) => reads.flatMap(read => Dataflow.targetsOf(graph, read, EdgeType.Reads)).filter(d => DfgVertex.isVariableDefinition(graph.getVertex(d)));
 		const runs = memoize((id: NodeId) => runOf(graph, graph.getVertex(id) as DataflowGraphVertexFunctionDefinition, called));
 		const summaries = new ReachSummaries<NodeId, ReadonlySet<NodeId>>(
 			fn => runs(fn).calls.values().map(f => f.id),
-			fn => new Set(runs(fn).reads.flatMap(read => Dataflow.targetsOf(graph, read, EdgeType.Reads)).filter(d => DfgVertex.isVariableDefinition(graph.getVertex(d)))),
+			fn => new Set(definitionsOf(runs(fn).reads)),
 			Monoid.set()
 		);
-		return fn => summaries.of(fn);
+		return memoize(expr => {
+			const within = namesWithin(expr, graph, idMap);
+			const own = new Set(within.map(([id]) => id));
+			return new Set([
+				new Set(definitionsOf(within.filter(([, , writes]) => !writes).map(([id]) => id)).filter(d => !own.has(d))),
+				...within.flatMap(([id]) => called(id)).map(fn => summaries.of(fn.id))
+			]);
+		});
 	},
 
 	/** A force caches the value, so a later read of it needs an earlier one if a write of what any of the `forced` expressions reads may lie between. */
-	keepEarlierForces<Info>(this: void, graph: DataflowGraph, forced: ReadonlySet<NodeId>, { cfg, sites, reach = {} }: ForceSites, called: NameIndex['called'], readBy: (fn: NodeId) => ReadonlySet<NodeId>, idMap: AstIdMap<Info & ParentInformation>): void {
+	keepEarlierForces<Info>(this: void, graph: DataflowGraph, forced: ReadonlySet<NodeId>, { cfg, sites, reach = {} }: ForceSites, readBy: (expr: NodeId) => ReadonlySet<ReadonlySet<NodeId>>, idMap: AstIdMap<Info & ParentInformation>): void {
 		if(sites.length < 2) {
 			return;
 		}
 		const read = new Set<NodeId>();
-		/* functions calling each other read the same */
-		const readByCallees = new Set<ReadonlySet<NodeId>>();
-		for(const expr of forced) {
-			const within = namesWithin(expr, graph, idMap);
-			const own = new Set(within.map(([id]) => id));
-			for(const [id, , writes] of within) {
-				for(const fn of called(id)) {
-					readByCallees.add(readBy(fn.id));
-				}
-				for(const d of (writes ? [] : Dataflow.targetsOf(graph, id, EdgeType.Reads)).filter(d => !own.has(d))) {
-					read.add(d);
-				}
-			}
-		}
-		for(const definitions of readByCallees) {
+		for(const definitions of new Set(forced.values().flatMap(readBy))) {
 			for(const d of definitions) {
 				read.add(d);
 			}
 		}
 		/* a write within a callee happens at its call, and one no force precedes or none follows cannot lie between two */
-		const writes = [...read].filter(d => DfgVertex.isVariableDefinition(graph.getVertex(d))).flatMap(d => [d, ...Dataflow.targetsOf(graph, d, EdgeType.SideEffectOnCall)])
+		const writes = [...read].flatMap(d => [d, ...Dataflow.targetsOf(graph, d, EdgeType.SideEffectOnCall)])
 			.filter(w => (reach.before ??= reachableTo(cfg, sites)).has(w) && (reach.after ??= reachableFrom(cfg, sites)).has(w));
 		const before = writes.length === 0 ? [] : sites.map(site => reachableTo(cfg, [site]));
 		for(const site of writes.length === 0 ? [] : sites) {

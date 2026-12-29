@@ -250,8 +250,8 @@ export const Quoted = {
 		}
 		let readBy: ReturnType<typeof Deferred.definitionsReadBy> | undefined;
 		for(const [forces, forced] of forcedBy.entries()) {
-			readBy ??= Deferred.definitionsReadBy(graph, namesOnce().called);
-			Deferred.keepEarlierForces(graph, forced, forces, namesOnce().called, readBy, idMap);
+			readBy ??= Deferred.definitionsReadBy(graph, namesOnce().called, idMap);
+			Deferred.keepEarlierForces(graph, forced, forces, readBy, idMap);
 		}
 		for(const at of evaluated) {
 			Nse.unmark(graph, at);

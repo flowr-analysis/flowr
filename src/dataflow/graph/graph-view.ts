@@ -133,7 +133,7 @@ export class NewCallers implements GraphView {
 		let callers = this.callers.get(fn);
 		if(callers === undefined) {
 			callers = [];
-			for(const [call, edge] of this.graph.edgesTo(fn)) {
+			for(const [call, edge] of this.graph.edgesToWith(fn, EdgeType.Calls)) {
 				if(DfEdge.includesType(edge, EdgeType.Calls)) {
 					callers.push(call);
 				}

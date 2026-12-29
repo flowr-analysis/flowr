@@ -295,7 +295,7 @@ function handedToDots(dots: NodeId, graph: DataflowGraph, seen: Set<NodeId>): Fu
 function elementReadsOf(dots: NodeId, graph: DataflowGraph): ReadonlyMap<number, readonly NodeId[]> | undefined {
 	const byPosition = new Map<number, NodeId[]>();
 	/* thousands of calls may bind the dots, while mostly the first read of them already settles this */
-	for(const [read, edge] of graph.edgesTo(dots)) {
+	for(const [read, edge] of graph.edgesToWith(dots, EdgeType.Reads)) {
 		if(!DfEdge.includesType(edge, EdgeType.Reads)) {
 			continue;
 		}

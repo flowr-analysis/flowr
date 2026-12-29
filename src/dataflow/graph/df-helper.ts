@@ -126,7 +126,7 @@ export const Dataflow = {
 	/** The ids at the near end of the incoming edges of `node` that carry any of `types` (empty if there are none). */
 	sourcesOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
 		const found: NodeId[] = [];
-		for(const [source, edge] of graph.edgesTo(node)) {
+		for(const [source, edge] of graph.edgesToWith(node, types)) {
 			if(DfEdge.includesType(edge, types)) {
 				found.push(source);
 			}

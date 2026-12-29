@@ -1244,17 +1244,24 @@ function linkHiddenReads(graph: DataflowGraph, reads: ReadonlyMap<NodeId, readon
 		return;
 	}
 	const summary = computeCallGraphSummaries(graph, (_id, fdef) => reads.keys().filter(call => fdef.subflow.graph.has(call)));
+	/* most of the calls see the very same definitions */
+	const linked = new DefaultMap<NodeId, Set<readonly IdentifierDefinition[]>>(() => new Set());
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
 		const { environment } = vertex;
 		if(environment === undefined) {
 			continue;
 		}
-		const definitionsOf = memoize((name: AmbientStateName) => Resolve.byName(name, environment)?.filter(def => graph.hasVertex(def.nodeId)) ?? []);
+		const definitionsOf = memoize((name: AmbientStateName) => Resolve.byName(name, environment) ?? []);
 		for(const target of Dataflow.calleeIdsOf(graph, id)) {
 			for(const call of summary.get(target) ?? []) {
 				for(const name of reads.get(call) ?? []) {
-					for(const def of definitionsOf(name)) {
-						if(def.nodeId !== call) {
+					const definitions = definitionsOf(name);
+					if(linked.get(call).has(definitions)) {
+						continue;
+					}
+					linked.get(call).add(definitions);
+					for(const def of definitions) {
+						if(def.nodeId !== call && graph.hasVertex(def.nodeId)) {
 							graph.addEdge(call, def.nodeId, EdgeType.Reads);
 						}
 					}

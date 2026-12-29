@@ -38,7 +38,7 @@ export const DataflowLimits = {
 } as const;
 
 /** The limits in `solver.limits` of the {@link FlowrConfig}, see {@link DataflowLimits} for what each of them bounds. */
-export type DataflowLimitValues = { [Limit in keyof typeof DataflowLimits]: number };
+export type DataflowLimitValues = { -readonly [Limit in keyof typeof DataflowLimits]: number };
 
 /** The limits of the analysis running, see {@link useLimitsOf}. */
 export const limits = Object.fromEntries(Object.entries(DataflowLimits).map(([limit, [value]]) => [limit, value])) as Readonly<DataflowLimitValues>;

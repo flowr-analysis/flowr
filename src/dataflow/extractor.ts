@@ -361,7 +361,8 @@ function linkEnvironmentsHandedToUnseenBodies(graph: DataflowGraph, environment:
 	 * are applied once every call is looked at, as any change to the graph drops what was resolved over it
 	 */
 	const written = new Set<NodeId>();
-	const reads = new PendingEdges();
+	/* by the environment, the calls that may write into it with the argument handing it over, if that is the same whenever they are met */
+	const writersOf = new DefaultMap<NodeId, Map<NodeId, NodeId | undefined>>(() => new Map());
 	for(const [id, call] of graph.verticesOfType(VertexType.FunctionCall)) {
 		if(!callsUnseen(id)) {
 			continue;
@@ -380,12 +381,33 @@ function linkEnvironmentsHandedToUnseenBodies(graph: DataflowGraph, environment:
 					}
 					continue;
 				}
-				/* the argument itself is read before the call writes */
-				for(const reader of holdersOf(producer).flatMap(readersOf).filter(r => r !== ref)) {
-					for(const writer of writers.filter(w => !ProgramOrder.runsBefore(reader, w, graph))) {
-						reads.add(reader, writer, EdgeType.Reads);
-					}
+				const known = writersOf.get(producer);
+				for(const writer of writers) {
+					known.set(writer, !known.has(writer) || known.get(writer) === ref ? ref : undefined);
 				}
+			}
+		}
+	}
+	const reads = new PendingEdges();
+	for(const [producer, writers] of writersOf.entries()) {
+		const readers = new Set(holdersOf(producer).flatMap(readersOf));
+		/* the argument itself is read before the call writes */
+		const seesWrite = (reader: NodeId, writer: NodeId) => reader !== writers.get(writer) && !ProgramOrder.runsBefore(reader, writer, graph);
+		if(readers.size * writers.size > limits.pairsOfUses) {
+			const [shared, ...others] = writers.keys();
+			for(const reader of readers) {
+				if(writers.keys().some(w => seesWrite(reader, w))) {
+					reads.add(reader, shared, EdgeType.Reads);
+				}
+			}
+			for(const writer of others) {
+				reads.add(shared, writer, EdgeType.Reads);
+			}
+			continue;
+		}
+		for(const reader of readers) {
+			for(const writer of writers.keys().filter(w => seesWrite(reader, w))) {
+				reads.add(reader, writer, EdgeType.Reads);
 			}
 		}
 	}

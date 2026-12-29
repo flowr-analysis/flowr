@@ -449,7 +449,7 @@ export function fieldAccessesThrough(start: NodeId, graph: DataflowGraph): reado
 /** What {@link linkFieldWritesOnCall} already linked for one call, or for several as long as no function gains calls in between, so asking again is skipped. */
 export class LinkedFieldWrites {
 	private readonly bound = new DefaultMap<REnvironmentInformation, DefaultMap<NodeId, Set<NodeId>>>(() => new DefaultMap(() => new Set()));
-	private readonly written = new DefaultMap<NodeId, DefaultMap<NodeId, Set<NodeId>>>(() => new DefaultMap(() => new Set()));
+	private readonly written = new DefaultMap<NodeId, Set<NodeId>>(() => new Set());
 	private readonly contents = new DefaultMap<NodeId, Set<IdentifierDefinition>>(() => new Set());
 	private readonly done = new DefaultMap<NodeId, DefaultMap<REnvironmentInformation | undefined, DefaultMap<NodeId, Set<readonly FieldAccess[]>>>>(() => new DefaultMap(() => new DefaultMap(() => new Set())));
 	private readonly run = new DefaultMap<NodeId, DefaultMap<NodeId | undefined, DefaultMap<NodeId | undefined, Set<readonly FieldAccess[]>>>>(() => new DefaultMap(() => new DefaultMap(() => new Set())));
@@ -474,9 +474,9 @@ export class LinkedFieldWrites {
 		return addAnew(this.bound.get(envState).get(call), read);
 	}
 
-	/** Whether `call` did not run the `write` into what `binding` holds before, it counts as run from now on. */
-	public writesAnew(call: NodeId, binding: NodeId, write: NodeId): boolean {
-		return addAnew(this.written.get(call).get(binding), write);
+	/** Whether `call` did not run the `write` before, it counts as run from now on. */
+	public writesAnew(call: NodeId, write: NodeId): boolean {
+		return addAnew(this.written.get(call), write);
 	}
 }
 
@@ -487,14 +487,18 @@ function addAnew<T>(set: Set<T>, value: T): boolean {
 
 /** The call `id` of `fnId` (or, without it, of a function which leads there) writes the fields of the environment `binding` holds through every alias of `start`. */
 export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: NodeId | undefined, start: NodeId, binding: NodeId, envState: REnvironmentInformation | undefined, idMap: AstIdMap, accesses = fieldAccessesThrough(start, graph), linked = new LinkedFieldWrites()): void {
+	let writes = false;
 	for(const { read, write } of linked.linksAnew(id, binding, envState, accesses) ? graph.view(FieldAccesses).linkedIn(accesses, envState, idMap) : []) {
 		if(envState !== undefined && linked.bindsAnew(id, read, envState)) {
 			bindAccessedField(graph, read, envState, idMap, id);
 		}
-		if(write !== undefined && linked.writesAnew(id, binding, write)) {
+		writes ||= write !== undefined;
+		if(write !== undefined && linked.writesAnew(id, write)) {
 			graph.addEdge(id, write, EdgeType.Reads);
-			graph.addEdge(binding, id, EdgeType.SideEffectOnCall);
 		}
+	}
+	if(writes) {
+		graph.addEdge(binding, id, EdgeType.SideEffectOnCall);
 	}
 	const scope = RNode.strictlyEnclosingFunction(binding, idMap);
 	if(linked.runsAnew(id, fnId, scope, accesses)) {

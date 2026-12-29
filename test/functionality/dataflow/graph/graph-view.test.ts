@@ -3,6 +3,7 @@ import { type AnswersByVertex, DerivedAnswers, EdgeChanges, NewCallers } from '.
 import { HolderPicks } from '../../../../src/dataflow/graph/value-holders';
 import { EdgeType } from '../../../../src/dataflow/graph/edge';
 import { emptyGraph } from '../../../../src/dataflow/graph/dataflowgraph-builder';
+import { limits } from '../../../../src/dataflow/limits';
 import type { NodeId } from '../../../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
 
 class AllHolders extends HolderPicks<NodeId> {
@@ -89,6 +90,15 @@ describe('Graph views', () => {
 			graph.removeEdgeType(0, 9, EdgeType.Calls);
 			graph.addEdge(2, 9, EdgeType.Calls);
 			assert.sameMembers([...callers.of(9, 5)], [1, 2], 'it starts over once a call is gone');
+			for(let write = 10; write < limits.pairsOfUses / 2; write++) {
+				callers.of(9, write);
+			}
+			assert.isUndefined(callers.standInFor(9, 5));
+			for(let write = 0; write <= limits.pairsOfUses; write++) {
+				callers.of(9, -write);
+			}
+			assert.strictEqual(callers.standInFor(9, 5)?.write, 5, 'with too many pairs, the next to ask stands in');
+			assert.strictEqual(callers.standInFor(9, 6)?.write, 5);
 		});
 	});
 });

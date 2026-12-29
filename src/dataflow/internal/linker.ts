@@ -1,5 +1,5 @@
 import { ProgramOrder } from './program-order';
-import { type AnswersByVertex, DerivedAnswers, type GraphView, NewCallers } from '../graph/graph-view';
+import { type AnswersByVertex, DerivedAnswers, type GraphView, NewCallers, type StandIn } from '../graph/graph-view';
 import { HolderPicks } from '../graph/value-holders';
 import { GrowingReach } from '../../util/growing-reach';
 import type { ParameterOfArgument } from '../graph/match-args';
@@ -506,29 +506,40 @@ export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: No
 	}
 }
 
-/** A write in a nested function only runs when that function is called, so each of the writes reads the calls leading there from outside of `fnId`, which `id` calls, and `scope`; many pairs share the first write instead, see `limits.pairsOfUses`. */
+/** A write in a nested function only runs when that function is called, so each of the writes reads the calls leading there from outside of `fnId`, which `id` calls, and `scope`. */
 function linkWritesToCallers(graph: DataflowGraph, id: NodeId, fnId: NodeId | undefined, scope: NodeId | undefined, accesses: readonly FieldAccess[], idMap: AstIdMap): void {
 	const callers = graph.view(NewCallers);
-	const stopsAt = (fn: NodeId | undefined) => fn === undefined || fn === fnId || fn === scope;
 	for(const [within, writes] of graph.view(FieldAccesses).writesOf(accesses, idMap)) {
 		const runBy = within === fnId ? RNode.strictlyEnclosingFunction(id, idMap) : within;
-		if(stopsAt(runBy) || callers.of(runBy as NodeId, writes).length === 0) {
+		if(runBy === undefined || runBy === fnId || runBy === scope || callers.of(runBy, writes).length === 0) {
 			continue;
 		}
-		const [shared] = writes;
 		for(const write of writes) {
-			if(write !== shared && writes.length * graph.edgesFrom(shared).size > limits.pairsOfUses) {
-				graph.addEdge(write, shared, EdgeType.Reads);
-				continue;
+			readCallsLeadingTo(runBy, write, graph, idMap, [fnId, scope]);
+		}
+	}
+}
+
+/** Has `write` read the calls leading to `runBy`, up to those of the functions `stopsAt`, or what stands in for them, which never stops and asks as itself. */
+function readCallsLeadingTo(runBy: NodeId, write: NodeId, graph: DataflowGraph, idMap: AstIdMap, stopsAt: readonly (NodeId | undefined)[] = [], standsIn?: StandIn): void {
+	const callers = graph.view(NewCallers);
+	const running = new Set<NodeId | undefined>([runBy]);
+	for(const fn of running) {
+		if(fn === undefined || stopsAt.includes(fn)) {
+			continue;
+		}
+		const through = callers.standInFor(fn, write);
+		if(through !== undefined && through !== standsIn) {
+			if(through.write !== write) {
+				graph.addEdge(write, through.write, EdgeType.Reads);
 			}
-			const running = new Set([runBy]);
-			for(const fn of running) {
-				for(const caller of stopsAt(fn) ? [] : callers.of(fn as NodeId, write)) {
-					if(!Dataflow.hasEdge(graph, write, caller, EdgeType.Reads)) {
-						graph.addEdge(write, caller, EdgeType.Reads);
-						running.add(RNode.strictlyEnclosingFunction(caller, idMap));
-					}
-				}
+			readCallsLeadingTo(fn, through.write, graph, idMap, [], through);
+			continue;
+		}
+		for(const caller of callers.of(fn, standsIn ?? write)) {
+			if(standsIn !== undefined || !Dataflow.hasEdge(graph, write, caller, EdgeType.Reads)) {
+				graph.addEdge(write, caller, EdgeType.Reads);
+				running.add(RNode.strictlyEnclosingFunction(caller, idMap));
 			}
 		}
 	}

@@ -11,8 +11,8 @@ import type { DataflowGraph } from './graph';
 export interface GraphView {
 	/** The vertex `id` is new to the graph. */
 	entered?(id: NodeId): void
-	/** The vertex `id`, or an edge leaving it stating any of `types`, is about to change. */
-	changed?(id: NodeId, types: EdgeType | number): void
+	/** The vertex `id`, or an edge leaving it stating any of `types`, is about to change; if all that changes is a new edge, `added` is what it leads to. */
+	changed?(id: NodeId, types: EdgeType | number, added?: NodeId): void
 	/** An edge now states `types`, which it did not before. */
 	gained?(from: NodeId, to: NodeId, types: EdgeType | number): void
 	/** An edge no longer states `types`. */

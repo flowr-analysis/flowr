@@ -452,12 +452,12 @@ export class DataflowGraph<
 	}
 
 	/** Tells the views that the vertex, or an edge of the given types leaving it, changes. A call only matters for what it hands back, is handed, and calls. */
-	private viewsChanged(id: NodeId, types: EdgeType | number): void {
+	private viewsChanged(id: NodeId, types: EdgeType | number, added?: NodeId): void {
 		if(this.views === undefined || ((types & CallWalkBits) === 0 && DfgVertex.isFunctionCall(this.vertexInformation.get(id)))) {
 			return;
 		}
 		for(const view of this.views.values()) {
-			view.changed?.(id, types);
+			view.changed?.(id, types, added);
 		}
 	}
 
@@ -493,11 +493,11 @@ export class DataflowGraph<
 	}
 
 	/** Drops the cached qualifications, as the graph may no longer imply them. Every mutator runs through here, so the guard covers them all. With `changed`, only the `types` of edges leaving this vertex do. */
-	private dropQualifications(changed?: NodeId, types: EdgeType | number = ~0): void {
+	private dropQualifications(changed?: NodeId, types: EdgeType | number = ~0, added?: NodeId): void {
 		if(changed === undefined) {
 			this.clearViews();
 		} else {
-			this.viewsChanged(changed, types);
+			this.viewsChanged(changed, types, added);
 		}
 		this.dropDerived();
 	}
@@ -679,7 +679,7 @@ export class DataflowGraph<
 			guard(!this.consumed, 'this graph was consumed by a merge and must not be changed any more');
 			return this;
 		}
-		this.dropQualifications(fromId, type);
+		this.dropQualifications(fromId, type, existing === undefined ? toId : undefined);
 		this.viewsGained(fromId, toId, existing === undefined ? type : type & ~existing.types);
 		if(existing !== undefined) {
 			this.forgetWideEdges(fromId, type);

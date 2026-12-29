@@ -3,8 +3,8 @@ import { ReachSummaries, unionOfSets } from './fixpoint';
 
 /** How a {@link GrowingReach} walks. */
 export interface ReachSteps<Node, End> {
-	/** the nodes `node` leads to right now */
-	readonly next: (node: Node) => readonly Node[]
+	/** the nodes `node` leads to right now, in a list made for whoever asks */
+	readonly next: (node: Node) => Node[]
 	/** what a walk ends with at `node`, if it does */
 	readonly end:  (node: Node) => End | undefined
 }
@@ -24,9 +24,11 @@ interface Gain<Node, End> {
  */
 export class GrowingReach<Node, End> {
 	private readonly steps: ReachSteps<Node, End>;
-	private readonly next =       new Map<Node, readonly Node[]>();
+	private readonly next =       new Map<Node, Node[]>();
 	private readonly previous =   new DefaultMap<Node, Node[]>(() => []);
 	private readonly outdated =   new Set<Node>();
+	/** steps the nodes have in addition to those summarized */
+	private readonly added: (readonly [from: Node, to: Node])[] = [];
 	private leadsToLess = false;
 	private summaries:      ReachSummaries<Node, ReadonlySet<End>>;
 
@@ -37,7 +39,7 @@ export class GrowingReach<Node, End> {
 
 	/** What the walks from `node` end with, taken together. */
 	public of(node: Node): ReadonlySet<End> {
-		if(this.outdated.size > 0) {
+		if(this.outdated.size > 0 || this.added.length > 0) {
 			this.catchUp();
 		}
 		return this.summaries.of(node);
@@ -50,11 +52,19 @@ export class GrowingReach<Node, End> {
 		}
 	}
 
+	/** All that changes about the steps from `node` is that it leads to `step` as well. */
+	public extend(node: Node, step: Node): void {
+		if(this.next.has(node) && !this.outdated.has(node)) {
+			this.added.push([node, step]);
+		}
+	}
+
 	/** Forgets everything. */
 	public reset(): void {
 		this.next.clear();
 		this.previous.clear();
 		this.outdated.clear();
+		this.added.length = 0;
 		this.leadsToLess = false;
 		this.summaries = this.summarize();
 	}
@@ -82,6 +92,15 @@ export class GrowingReach<Node, End> {
 
 	private catchUp(): void {
 		const gains: Gain<Node, End>[] = [];
+		for(const [node, step] of this.added) {
+			/* taking all steps anew covers those added */
+			if(!this.outdated.has(node)) {
+				this.next.get(node)?.push(step);
+				this.addPrevious(node, [step]);
+				this.gain(node, this.summaries.of(step), gains);
+			}
+		}
+		this.added.length = 0;
 		for(const node of this.outdated) {
 			this.takeSteps(node, gains);
 		}
@@ -102,13 +121,15 @@ export class GrowingReach<Node, End> {
 		this.next.set(node, steps);
 		this.addPrevious(node, added);
 
-		const known = this.summaries.of(node);
-		const reached = added.map(step => this.summaries.of(step));
-		reached.push(this.endAt(node) ?? new Set());
-		for(const more of reached) {
-			if(!more.isSubsetOf(known)) {
-				gains.push({ node, more });
-			}
+		for(const step of added) {
+			this.gain(node, this.summaries.of(step), gains);
+		}
+		this.gain(node, this.endAt(node) ?? new Set(), gains);
+	}
+
+	private gain(node: Node, more: ReadonlySet<End>, gains: Gain<Node, End>[]): void {
+		if(!more.isSubsetOf(this.summaries.of(node))) {
+			gains.push({ node, more });
 		}
 	}
 

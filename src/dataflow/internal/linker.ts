@@ -1163,7 +1163,7 @@ class FunctionWalks implements GraphView {
 		return this.visit(call).handsBackFunction ??= returnsDefinition(this.graph, call);
 	}
 
-	public changed(id: NodeId): void {
+	public changed(id: NodeId, types: EdgeType | number, added?: NodeId): void {
 		const vertex = this.visited.get(id);
 		if(vertex === undefined) {
 			return;
@@ -1173,8 +1173,20 @@ class FunctionWalks implements GraphView {
 		}
 		vertex.handsBackFunction = undefined;
 		for(const state of [vertex.direct, vertex.viaAccess]) {
-			if(state.steps !== undefined) {
-				state.steps = this.perCall = undefined;
+			const { steps } = state;
+			if(steps === undefined) {
+				continue;
+			}
+			this.perCall = undefined;
+			if(added !== undefined && DfEdge.isOnlyType({ types }, EdgeType.DefinedByOnCall) && steps.onCall.size > 0) {
+				/* thousands of calls may bind a parameter, each to one more argument */
+				steps.onCall.set(added, steps.follows.length);
+				steps.follows.push(added);
+				const argument = this.stateOf(added, steps.viaAccess);
+				this.ends.extend(state, argument);
+				this.names?.extend(state, argument);
+			} else {
+				state.steps = undefined;
 				this.ends.outdate(state);
 				this.names?.outdate(state);
 			}
@@ -1196,7 +1208,7 @@ class FunctionWalks implements GraphView {
 		return vertex;
 	}
 
-	private nextOf(state: WalkState): readonly WalkState[] {
+	private nextOf(state: WalkState): WalkState[] {
 		const { named, returns, follows, viaAccess } = this.stepsFrom(state);
 		const next: WalkState[] = [];
 		for(const id of named) {
@@ -1228,9 +1240,9 @@ interface LinkedSteps {
 	/** what it hands back, which is where the walk goes on to if there is any */
 	readonly returns?:  readonly NodeId[]
 	/** what it holds otherwise */
-	readonly follows:   readonly NodeId[]
+	readonly follows:   NodeId[]
 	/** the places in `follows` of the arguments calls bind it to, as a parameter */
-	readonly onCall:    ReadonlyMap<NodeId, number>
+	readonly onCall:    Map<NodeId, number>
 	/** the places of all others, worked out once as thousands of calls may bind the parameter */
 	readonly others:    readonly number[]
 	/** the call it is if that may run a body and so binds parameters */
@@ -1239,7 +1251,7 @@ interface LinkedSteps {
 	readonly viaAccess: boolean
 }
 
-const NotOnCall: ReadonlyMap<NodeId, number> = new Map();
+const NotOnCall: Map<NodeId, number> = new Map();
 const NoSteps: LinkedSteps = { named: [], follows: [], onCall: NotOnCall, others: [], viaAccess: false };
 
 /** The {@link LinkedSteps} from `id`, which hang on nothing but its vertex and the edges leaving it. */

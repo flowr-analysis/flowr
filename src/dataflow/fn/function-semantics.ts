@@ -1,6 +1,6 @@
 import { inferFunctions } from './function-props';
 import { exceptionsOfFunction, exceptionsOfFunctions } from './exceptions-of-function';
-import { catchersOf, promiseDependencies, promiseForcing, promiseForcingPoints, promiseRaises, settleDefinitionsInPromises, settleJumpsInPromises, strictnessOfEach } from './strict-function';
+import { promiseDependencies, promiseForcing, promiseForcingPoints, promiseRaises, settleDefinitionsInPromises, settleJumpsInPromises, strictnessOfEach } from './strict-function';
 import { isHigherOrder } from './higher-order-function';
 import { argumentRolesOfFunctions } from './argument-roles';
 import { reflectiveRolesOf } from './frame-reflection';
@@ -39,10 +39,8 @@ export const FunctionSemantics = {
 	settleDefinitionsInPromises,
 	/** What a node within promises depends on for running at all. */
 	promiseDependencies,
-	/** Where the promises bound to variables may be forced. */
+	/** Where a promise bound to a variable may be forced. */
 	promiseForcingPoints,
-	/** The calls catching what is raised at a node before it leaves its function. */
-	catchersOf,
 	/** How surely the holder of a promise forces it. */
 	promiseForcing,
 	/** Whether an error within a promise surely leaves its holder. */

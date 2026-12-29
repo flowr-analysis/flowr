@@ -29,7 +29,7 @@ import { type ClassFlowInfo, s3DispatchClassesOf } from '../../../../../fn/dispa
 import { instanceBindingsOfMethod } from '../../../../../fn/class-declaration';
 import { type NextMethods, callsNextMethod, type DispatchContext, DispatchNarrower, internalGenericMethodsPerEnvironment, linkedFunctionIds, type NarrowedDispatch, ruledOutPerCall, unlinkExcludedMethods } from '../../../../dispatch-linking';
 import { createFreshEnvState } from './built-in-new-env';
-import { type Environment, type PackageMerges, type REnvironmentInformation, EnvType, REnvironment } from '../../../../../environments/environment';
+import { type Environment, type REnvironmentInformation, EnvType, REnvironment } from '../../../../../environments/environment';
 import type { MemoryView } from '../../../../../environments/frame-memory';
 import { DfEdge, EdgeType } from '../../../../../graph/edge';
 import type { ReadOnlyFlowrAnalyzerContext, FlowrAnalyzerContext } from '../../../../../../project/context/flowr-analyzer-context';
@@ -852,7 +852,6 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 	/* unless the code binds one of the generics a built-in runs on its own, only what the configuration states is left to ask, which spares the signature database */
 	const bindsRunWithin = RunWithinUnstated.values().some(bound);
 	const internalOf = Identifier.memoize(name => (bindsRunWithin ? runWithin(name) : ctx.env.builtInFunctionOf(name)?.config?.dispatches ?? []).filter(bound));
-	const packages: PackageMerges = new DefaultMap(() => new Map<Environment, Environment>());
 	const environmentAt = memoize((id: NodeId) => {
 		const vertex = graph.getVertex(id) as DataflowGraphVertexFunctionCall;
 		if(vertex.environment === undefined && vertex.methodsAt !== undefined && vertex.cds?.some(cd => ControlDependency.isIterated(cd, graph.idMap))) {
@@ -860,11 +859,11 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 			return REnvironment.append(outEnvironment, vertex.methodsAt);
 		}
 		const environment = vertex.environment ?? vertex.methodsAt;
-		return environment ? REnvironment.overwrite(outEnvironment, environment, undefined, packages) : outEnvironment;
+		return environment ? REnvironment.overwrite(outEnvironment, environment) : outEnvironment;
 	});
 	const frameEnvironmentOf = memoize((fn: NodeId) => {
 		const frame = graph.getVertex(fn);
-		return DfgVertex.isFunctionDefinition(frame) ? REnvironment.overwrite(outEnvironment, frame.subflow.environment, undefined, packages) : undefined;
+		return DfgVertex.isFunctionDefinition(frame) ? REnvironment.overwrite(outEnvironment, frame.subflow.environment) : undefined;
 	});
 	const methodsIn = internalGenericMethodsPerEnvironment(graph);
 	const narrower = new DispatchNarrower(graph, ctx);

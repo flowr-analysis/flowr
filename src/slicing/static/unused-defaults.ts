@@ -33,30 +33,36 @@ interface ParameterDefault {
 	readonly parts:     ReadonlySet<NodeId>
 }
 
-const Defaults = Symbol('defaults calls evaluate');
-
-/** The defaults of parameters and what each call needs of them, which no slice changes, so all slices share it until the graph changes. */
-class CallDefaults {
-	private readonly graph:   DataflowGraph;
-	private readonly idMap:   AstIdMap;
-	private readonly ctx:     ReadOnlyFlowrAnalyzerContext;
-	/** per function its defaults, none if it may evaluate them without reading their parameter */
-	public readonly defaults: DefaultMap<NodeId, readonly ParameterDefault[]> = new DefaultMap(fn => this.defaultsOf(fn));
-	/** per function the defaults it may evaluate without reading their parameter, which no edge leads to */
-	public readonly lookedUp:  DefaultMap<NodeId, readonly NodeId[]> = new DefaultMap(fn => {
+/**
+ * The defaults of parameters a backward slice does not need: with `f <- function(x = y) x`, the call `f(3)` never evaluates `y`.
+ * Each call skips what only the defaults of the arguments it gives need, and a parameter waits for its default until a call omits it.
+ */
+export class UnusedDefaults {
+	private readonly graph:    DataflowGraph;
+	private readonly idMap:    AstIdMap;
+	private readonly ctx:      ReadOnlyFlowrAnalyzerContext;
+	/** the functions the slice runs by calls it knows, and the parameters one of these calls omits */
+	private readonly entered:  Set<NodeId> = new Set();
+	private readonly omitted:  Set<NodeId> = new Set();
+	private readonly waiting:  Map<NodeId, { readonly fn: NodeId, readonly node: NodeToSlice }> = new Map();
+	private readonly defaults: DefaultMap<NodeId, readonly ParameterDefault[]> = new DefaultMap(fn => this.defaultsOf(fn));
+	private readonly lookedUp: DefaultMap<NodeId, readonly NodeId[]> = new DefaultMap(fn => {
 		const defaults = this.withDefault(fn);
 		return defaults.length > 0 && this.looksUpDefaults(fn) ? defaults.map(p => p.defaultValue.info.id) : [];
 	});
-	/** per call the edges only there for what the defaults it never evaluates read */
-	public readonly unusedOf:  DefaultMap<NodeId, ReadonlyMap<NodeId, EdgeType>> = new DefaultMap(call => this.unusedEdgesOfCall(call));
 	private readonly given:    DefaultMap<NodeId, Map<NodeId, ReadonlySet<NodeId>>> = new DefaultMap(() => new Map<NodeId, ReadonlySet<NodeId>>());
+	private readonly unusedOf: DefaultMap<NodeId, ReadonlyMap<NodeId, EdgeType>> = new DefaultMap(call => this.unusedEdgesOfCall(call));
 	/** whether a function or one it calls works with the code of functions */
 	private readonly reflects: ReachSummaries<NodeId, boolean>;
 
-	constructor(graph: DataflowGraph, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext) {
+	/** @param opened - the functions the slice starts in, whose calls it does not know */
+	constructor(graph: DataflowGraph, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext, opened: ReadonlySet<NodeId>) {
 		this.graph = graph;
 		this.idMap = idMap;
 		this.ctx = ctx;
+		for(const fn of opened) {
+			this.defaults.set(fn, []);
+		}
 		this.reflects = new ReachSummaries(
 			fn => this.callsOf(fn).flatMap(([call]) => Dataflow.calleeIdsOf(graph, call)),
 			fn => this.callsOf(fn).some(([, vertex]) => this.worksWithCode(vertex)),
@@ -64,11 +70,59 @@ class CallDefaults {
 		);
 	}
 
-	private unusedEdgesOfCall(call: NodeId): ReadonlyMap<NodeId, EdgeType> {
-		const given = Dataflow.calleeIdsOf(this.graph, call).map(fn => this.givenBy(call, fn)).filter(g => g.size > 0);
-		if(given.length === 0) {
+	/** Whether the node is part of the default of a parameter. */
+	public static isWithinDefault(id: NodeId, idMap: AstIdMap): boolean {
+		return RNode.findEnclosing(id, idMap, n => n.info.role === RoleInParent.ParameterDefaultValue) !== undefined;
+	}
+
+	/** The slice runs the function `fn` by `call` (`undefined` if flowR does not see with which arguments); returns the nodes of the defaults this never evaluates. */
+	public enter(fn: NodeId, call: NodeId | undefined): ReadonlySet<NodeId> {
+		const given = call === undefined ? NoNodes : this.givenBy(call, fn);
+		this.entered.add(fn);
+		for(const { parameter, value } of this.defaults.get(fn)) {
+			if(!given.has(value)) {
+				this.omitted.add(parameter);
+			}
+		}
+		return given;
+	}
+
+	/** The defaults `fn` may evaluate without reading their parameter, which no edge leads to. */
+	public lookedUpBy(fn: NodeId): readonly NodeId[] {
+		return this.lookedUp.get(fn);
+	}
+
+	/** The edges of `current` only there for defaults the slice does not need (so far): from a parameter to its default, and from a call to what the defaults it never evaluates read. */
+	public unusedEdges(current: NodeToSlice, vertex: DataflowGraphVertexInfo): ReadonlyMap<NodeId, EdgeType> {
+		if(DfgVertex.isFunctionCall(vertex)) {
+			return this.unusedOf.get(current.id);
+		} else if(this.omitted.has(current.id)) {
 			return NoEdges;
 		}
+		const fn = DfgVertex.isVariableDefinition(vertex) ? FunctionSemantics.call.sites.parameterAt(current.id, this.graph)?.[0].info.id : undefined;
+		const own = fn === undefined ? undefined : this.defaults.get(fn).find(d => d.parameter === current.id);
+		if(fn === undefined || own === undefined) {
+			return NoEdges;
+		}
+		this.waiting.set(current.id, { fn, node: current });
+		return new Map([[own.value, EdgeType.DefinedBy]]);
+	}
+
+	/** To be asked once the slice knows no further calls: the parameters to visit again, as a call omits them or none of their function is known. */
+	public release(): NodeToSlice[] {
+		const released: NodeToSlice[] = [];
+		for(const [parameter, { fn, node }] of this.waiting) {
+			if(this.omitted.has(parameter) || !this.entered.has(fn)) {
+				this.omitted.add(parameter);
+				this.waiting.delete(parameter);
+				released.push(node);
+			}
+		}
+		return released;
+	}
+
+	private unusedEdgesOfCall(call: NodeId): ReadonlyMap<NodeId, EdgeType> {
+		const given = Dataflow.calleeIdsOf(this.graph, call).map(fn => this.givenBy(call, fn)).filter(g => g.size > 0);
 		const unused = new Map<NodeId, EdgeType>();
 		for(const part of given.values().flatMap(g => g.values())) {
 			for(const target of Dataflow.targetsOf(this.graph, part, EdgeType.DefinedByOnCall)) {
@@ -82,7 +136,7 @@ class CallDefaults {
 	}
 
 	/** The nodes of the defaults of `fn` that `call` never evaluates, as it certainly gives the argument. */
-	public givenBy(call: NodeId, fn: NodeId): ReadonlySet<NodeId> {
+	private givenBy(call: NodeId, fn: NodeId): ReadonlySet<NodeId> {
 		const defaults = this.defaults.get(fn);
 		return defaults.length === 0 ? NoNodes : getOrSet(this.given.get(call), fn, () => {
 			const vertex = this.graph.getVertex(call);
@@ -113,7 +167,7 @@ class CallDefaults {
 
 	/** The defaults of `fn`, none if it may evaluate them without reading their parameter. */
 	private defaultsOf(fn: NodeId): readonly ParameterDefault[] {
-		return this.lookedUp.get(fn).length > 0 ? [] : this.withDefault(fn).map(({ name, defaultValue }) =>
+		return this.lookedUpBy(fn).length > 0 ? [] : this.withDefault(fn).map(({ name, defaultValue }) =>
 			({ parameter: name.info.id, name: Identifier.getName(name.content), value: defaultValue.info.id, parts: RNode.collectAllIds(defaultValue) }));
 	}
 
@@ -139,88 +193,5 @@ class CallDefaults {
 	private worksWithCode({ name }: DataflowGraphVertexFunctionCall): boolean {
 		const info = this.ctx.env.builtInFunctionOf(name)?.config;
 		return ((info?.props ?? 0) & CallProp.Lang) !== 0 && info?.sig?.some(([, props]) => (props & ArgProp.Nse) !== 0) !== true;
-	}
-}
-
-/**
- * The defaults of parameters a backward slice does not need: with `f <- function(x = y) x`, the call `f(3)` never evaluates `y`.
- * Each call skips what only the defaults of the arguments it gives need, and a parameter waits for its default until a call omits it.
- */
-export class UnusedDefaults {
-	private readonly graph:   DataflowGraph;
-	/** what no slice changes */
-	private readonly calls:   CallDefaults;
-	/** the functions the slice runs by calls it knows, and the parameters one of these calls omits */
-	private readonly entered: Set<NodeId>;
-	private readonly omitted: Set<NodeId>;
-	private readonly waiting: Map<NodeId, { readonly fn: NodeId, readonly node: NodeToSlice }>;
-
-	private constructor(graph: DataflowGraph, calls: CallDefaults, from?: UnusedDefaults) {
-		this.graph = graph;
-		this.calls = calls;
-		this.entered = new Set(from?.entered);
-		this.omitted = new Set(from?.omitted);
-		this.waiting = new Map(from?.waiting);
-	}
-
-	/** For a slice that has not met any call yet. */
-	public static of(graph: DataflowGraph, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): UnusedDefaults {
-		return new UnusedDefaults(graph, graph.derivedUntilChanged(Defaults, () => new CallDefaults(graph, idMap, ctx)));
-	}
-
-	/** For a slice going on from here. */
-	public fork(): UnusedDefaults {
-		return new UnusedDefaults(this.graph, this.calls, this);
-	}
-
-	/** Whether the node is part of the default of a parameter. */
-	public static isWithinDefault(id: NodeId, idMap: AstIdMap): boolean {
-		return RNode.findEnclosing(id, idMap, n => n.info.role === RoleInParent.ParameterDefaultValue) !== undefined;
-	}
-
-	/** The slice runs the function `fn` by `call` (`undefined` if flowR does not see with which arguments); returns the nodes of the defaults this never evaluates. */
-	public enter(fn: NodeId, call: NodeId | undefined): ReadonlySet<NodeId> {
-		const given = call === undefined ? NoNodes : this.calls.givenBy(call, fn);
-		this.entered.add(fn);
-		for(const { parameter, value } of this.calls.defaults.get(fn)) {
-			if(!given.has(value)) {
-				this.omitted.add(parameter);
-			}
-		}
-		return given;
-	}
-
-	/** The defaults `fn` may evaluate without reading their parameter, which no edge leads to. */
-	public lookedUpBy(fn: NodeId): readonly NodeId[] {
-		return this.calls.lookedUp.get(fn);
-	}
-
-	/** The edges of `current` only there for defaults the slice does not need (so far): from a parameter to its default, and from a call to what the defaults it never evaluates read. */
-	public unusedEdges(current: NodeToSlice, vertex: DataflowGraphVertexInfo): ReadonlyMap<NodeId, EdgeType> {
-		if(DfgVertex.isFunctionCall(vertex)) {
-			return this.calls.unusedOf.get(current.id);
-		} else if(this.omitted.has(current.id)) {
-			return NoEdges;
-		}
-		const fn = DfgVertex.isVariableDefinition(vertex) ? FunctionSemantics.call.sites.parameterAt(current.id, this.graph)?.[0].info.id : undefined;
-		const own = fn === undefined ? undefined : this.calls.defaults.get(fn).find(d => d.parameter === current.id);
-		if(fn === undefined || own === undefined) {
-			return NoEdges;
-		}
-		this.waiting.set(current.id, { fn, node: current });
-		return new Map([[own.value, EdgeType.DefinedBy]]);
-	}
-
-	/** To be asked once the slice knows no further calls: the parameters to visit again, as a call omits them or none of their function is known. */
-	public release(): NodeToSlice[] {
-		const released: NodeToSlice[] = [];
-		for(const [parameter, { fn, node }] of this.waiting) {
-			if(this.omitted.has(parameter) || !this.entered.has(fn)) {
-				this.omitted.add(parameter);
-				this.waiting.delete(parameter);
-				released.push(node);
-			}
-		}
-		return released;
 	}
 }

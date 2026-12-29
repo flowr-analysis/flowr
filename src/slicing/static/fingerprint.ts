@@ -3,7 +3,7 @@ import { Environment, REnvironment, type REnvironmentInformation, isDefaultBuilt
 import type { BrandedIdentifier, IdentifierDefinition } from '../../dataflow/environments/identifier';
 import { Frame, type MemoryView } from '../../dataflow/environments/frame-memory';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { getOrSet, memoizeWeakly } from '../../util/collections/defaultmap';
+import { getOrSet, memoize } from '../../util/collections/defaultmap';
 
 export type Fingerprint = string;
 
@@ -91,21 +91,17 @@ export function envFingerprint(env: REnvironmentInformation, hashOf: (frame: Env
 	return parts.join('|');
 }
 
-/** {@link envFingerprint} over the looked-up `names` only, hashing each frame once for as long as it and the returned function live. */
+/** {@link envFingerprint} over the looked-up `names` only, caching hashes while the returned function is kept. */
 export function envFingerprintFor(names: ReadonlySet<BrandedIdentifier>): (env: REnvironmentInformation) => Fingerprint {
-	/* kept as a digest, as spelled out the bindings of all frames outgrow the graph; empty if there are none */
-	const bindings = memoizeWeakly((memory: MemoryView & object) => {
-		const bound = bindingsOf(memory, names);
-		return bound.length === 0 ? '' : digest(bound);
-	});
-	const hashOf = memoizeWeakly((frame: Environment) => frame.memory instanceof Frame && frame.memory.lazy() !== undefined ? frameHash(frame)
+	const bindings = memoize((memory: MemoryView) => bindingsOf(memory, names));
+	const hashOf = memoize((frame: Environment) => frame.memory instanceof Frame && frame.memory.lazy() !== undefined ? frameHash(frame)
 		: digest([frame.n, frame.t, frame.closure, frame.globalEnv === true, bindings(frame.memory)]));
 	return env => {
 		const attached: Fingerprint[] = [];
 		for(const frame of REnvironment.frames(env.current)) {
 			if(frame.t !== undefined) {
 				attached.push(hashOf(frame));
-			} else if(bindings(frame.memory) !== '') {
+			} else if(bindings(frame.memory).length > 0) {
 				return envFingerprint(env, hashOf);
 			}
 		}

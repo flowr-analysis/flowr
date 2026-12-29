@@ -77,24 +77,6 @@ export const Record = {
 		) as Partial<Record<K2, V2>>;
 	},
 	/**
-	 * Transforms a record by applying a callback function to each key in the record.
-	 * @param object     - The record that should be transformed.
-	 * @param callbackfn - The callback function that transforms each key of the record.
-	 * @see {@link Record.mapPartialKeys} for a version that works with partial records.
-	 */
-	mapKeys<K1 extends string, K2 extends string, V>(this: void, object: Record<K1, V>, callbackfn: (key: K1, index: number, entries: [K1, V][]) => K2): Record<K2, V> {
-		return Record.map(object, ([key, value], index, entries) => [callbackfn(key, index, entries), value]);
-	},
-	/**
-	 * Transforms a partial record by applying a callback function to each key in the record.
-	 * @param object     - The record that should be transformed.
-	 * @param callbackfn - The callback function that transforms each key of the record.
-	 * @see {@link Record.mapKeys} for a version that works with required records.
-	 */
-	mapPartialKeys<K1 extends string, K2 extends string, V>(this: void, object: Partial<Record<K1, V>>, callbackfn: (key: K1, index: number, entries: [K1, V][]) => K2): Partial<Record<K2, V>> {
-		return Record.mapPartial(object, ([key, value], index, entries) => [callbackfn(key, index, entries), value]);
-	},
-	/**
 	 * Transforms a record by applying a callback function to each property value in the record.
 	 * @param object     - The record that should be transformed.
 	 * @param callbackfn - The callback function that transforms each property value of the record.

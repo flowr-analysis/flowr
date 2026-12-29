@@ -57,6 +57,7 @@ import { KeepsEntryNames } from '../fn/rewritten-definitions';
 import { closure, ReachSummaries, unionOfSets } from '../../util/fixpoint';
 import { Monoid } from '../../util/monoid';
 import { dataLoadNodesForNamespace } from './process/functions/call/built-in/built-in-library';
+import { DotsParameterName } from '../../util/arg-matching';
 import { limits } from '../limits';
 
 export type NameIdMap = DefaultMap<Identifier, IdentifierReference[]>;
@@ -1357,7 +1358,8 @@ function functionsNamedWhereWritten(graph: DataflowGraph, node: RString<ParentIn
 /** A string as function (`match.fun`, `do.call`) is looked up where written, one a variable or call holds may name any definition. */
 function functionsNamedBy(graph: DataflowGraph, id: NodeId): readonly NodeId[] {
 	const node = graph.idMap?.get(id);
-	return !RString.is(node) ? [] : functionsNamedWhereWritten(graph, node)
+	/* `...` names no function, but every function taking any arguments has a parameter of that name */
+	return !RString.is(node) || node.content.str === DotsParameterName ? [] : functionsNamedWhereWritten(graph, node)
 		?? (isHeld(graph, id) ? graph.definitionsNamed(node.content.str) : []);
 }
 

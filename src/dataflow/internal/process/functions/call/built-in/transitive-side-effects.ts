@@ -262,13 +262,6 @@ interface ParameterReads {
 	handedOn?:           { readonly to: readonly NodeId[], readonly version: number }
 }
 
-/** The writes a promise may see, by the function they or the calls running them are in, as of the {@link EdgeChanges#ofBindings}. */
-interface ChangesByFunction {
-	readonly writes:     readonly NodeId[]
-	readonly version:    number
-	readonly byFunction: ReadonlyMap<NodeId | undefined, readonly NodeId[]>
-}
-
 /** A promise keeps the value it was forced with, so reads of the parameter after what it reads changed need the statement forcing it: `function(x) { force(x); y <<- 5; x }`. */
 function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: readonly NodeId[], writes: readonly NodeId[]) => void {
 	const changes = graph.view(EdgeChanges);
@@ -278,8 +271,9 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 	const known = new Map<NodeId, ParameterReads>();
 	/* the changes the reads of a parameter in one function are linked for already, as many calls share both */
 	const settled = new WeakMap<readonly NodeId[], Set<NodeId>>();
-	/* every read of a promise asks for the same writes in a row */
-	let lastChanges: ChangesByFunction | undefined;
+	/* per write, itself and the calls running it by the function they are in, as of the bindings they were asked with */
+	const changesOf = new Map<NodeId, ReadonlyMap<NodeId | undefined, readonly NodeId[]>>();
+	let changesAsOf = changes.ofBindings();
 
 	function keep(read: NodeId, force: NodeId | undefined): void {
 		if(force !== undefined && !RNode.isWithin(read, force, idMap)) {
@@ -323,17 +317,18 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 		return reads.handedOn.to;
 	}
 
-	function changesByFunction(writes: readonly NodeId[]): ChangesByFunction['byFunction'] {
-		const version = changes.ofBindings();
-		if(lastChanges?.writes !== writes || lastChanges.version !== version) {
-			lastChanges = { writes, version, byFunction: Map.groupBy(writes.flatMap(w => [w].concat(Dataflow.targetsOf(graph, w, EdgeType.SideEffectOnCall))), w => RNode.strictlyEnclosingFunction(w, idMap)) };
+	function changesIn(within: NodeId, writes: readonly NodeId[]): NodeId[] {
+		if(changesAsOf !== changes.ofBindings()) {
+			changesOf.clear();
+			changesAsOf = changes.ofBindings();
 		}
-		return lastChanges.byFunction;
+		return writes.flatMap(write => getOrSet(changesOf, write, () =>
+			Map.groupBy([write].concat(Dataflow.targetsOf(graph, write, EdgeType.SideEffectOnCall)), w => RNode.strictlyEnclosingFunction(w, idMap))
+		).get(within) ?? []);
 	}
 
 	return (parameters, writes) => {
 		const seen = writes.length === 0 ? closuresLinked : new Set<NodeId>();
-		const changesIn = changesByFunction(writes);
 		const todo = [...parameters];
 		for(let parameter = todo.pop(); parameter !== undefined; parameter = todo.pop()) {
 			const fn = seen.has(parameter) ? undefined : RRole.functionOfParameter(parameter, idMap);
@@ -346,13 +341,12 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 			for(const p of handedOnTo(reads, fn)) {
 				todo.push(p);
 			}
-			for(const [within, changes] of changesIn) {
-				const own = within === undefined ? undefined : readsIn.get(within);
-				if(own === undefined) {
+			for(const [within, own] of readsIn) {
+				if(within === undefined) {
 					continue;
 				}
 				const done = getOrSet(settled, own, () => new Set<NodeId>());
-				const open = changes.filter(w => !done.has(w));
+				const open = changesIn(within, writes).filter(w => !done.has(w));
 				const forcing = open.length === 0 ? undefined : statementForcing(within, own);
 				for(const id of open) {
 					done.add(id);
@@ -1219,11 +1213,11 @@ function hiddenBuiltInWrites(graph: DataflowGraph, environment: REnvironmentInfo
 				resolved.push([id, targets]);
 				const defs = targets.flatMap(d => writesOfHiddenBuiltIn(d, id, drawing));
 				if(defs.length > 0) {
-					writes.set(id, [...writes.get(id) ?? [], ...defs]);
+					getOrSet(writes, id, () => []).push(...defs);
 				}
 				const names = targets.flatMap(readsOfHiddenBuiltIn);
 				if(names.length > 0) {
-					reads.set(id, [...reads.get(id) ?? [], ...names]);
+					getOrSet(reads, id, () => []).push(...names);
 				}
 			}
 		}
@@ -1243,27 +1237,35 @@ function linkHiddenReads(graph: DataflowGraph, reads: ReadonlyMap<NodeId, readon
 	if(reads.size === 0) {
 		return;
 	}
-	const summary = computeCallGraphSummaries(graph, (_id, fdef) => reads.keys().filter(call => fdef.subflow.graph.has(call)));
+	const summary = computeCallGraphSummaries(graph, (_id, fdef) => fdef.subflow.graph.values().filter(id => reads.has(id)));
+	/* functions running the same reads share them, by the name each reads */
+	const byName = memoize((running: ReadonlySet<NodeId>) => {
+		const readers = new DefaultMap<AmbientStateName, NodeId[]>(() => []);
+		for(const call of running) {
+			for(const name of new Set(reads.get(call))) {
+				readers.get(name).push(call);
+			}
+		}
+		return readers;
+	});
 	/* most of the calls see the very same definitions */
-	const linked = new DefaultMap<NodeId, Set<readonly IdentifierDefinition[]>>(() => new Set());
+	const linked = new DefaultMap<readonly NodeId[], Set<readonly IdentifierDefinition[]>>(() => new Set());
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
 		const { environment } = vertex;
 		if(environment === undefined) {
 			continue;
 		}
 		const definitionsOf = memoize((name: AmbientStateName) => Resolve.byName(name, environment) ?? []);
-		for(const target of Dataflow.calleeIdsOf(graph, id)) {
-			for(const call of summary.get(target) ?? []) {
-				for(const name of reads.get(call) ?? []) {
-					const definitions = definitionsOf(name);
-					if(linked.get(call).has(definitions)) {
-						continue;
-					}
-					linked.get(call).add(definitions);
-					for(const def of definitions) {
-						if(def.nodeId !== call && graph.hasVertex(def.nodeId)) {
-							graph.addEdge(call, def.nodeId, EdgeType.Reads);
-						}
+		for(const running of new Set(Dataflow.calleeIdsOf(graph, id).map(target => summary.get(target)).filter(isNotUndefined))) {
+			for(const [name, readers] of byName(running).entries()) {
+				const definitions = definitionsOf(name);
+				if(linked.get(readers).has(definitions)) {
+					continue;
+				}
+				linked.get(readers).add(definitions);
+				for(const { nodeId } of definitions.filter(def => graph.hasVertex(def.nodeId))) {
+					for(const reader of readers) {
+						graph.addEdge(reader, nodeId, EdgeType.Reads);
 					}
 				}
 			}

@@ -835,6 +835,9 @@ function bindsNoName(vertex: DataflowGraphVertexInfo | undefined): boolean {
 function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunctionCall, target: NodeId, e: DfEdge, unbound = false): boolean {
 	if(DfEdge.includesType(e, EdgeType.Calls)) {
 		return true;
+	} else if(NodeId.isAnonymousCall(info.id) && RFunctionDefinition.is(NodeId.nodeOf(info.id, graph.idMap))) {
+		/* a function literal handed over is the one that runs, which the call states already */
+		return false;
 	} else if(DfEdge.includesType(e, EdgeType.DefinedByOnCall)) {
 		return DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed) || !bindsNoName(graph.getVertex(target));
 	} else if(DfEdge.includesType(e, EdgeType.Returns) || isWithinArgumentOf(graph, info.id, target)) {

@@ -1138,7 +1138,7 @@ class FunctionWalks implements GraphView {
 		this.names ??= new GrowingReach({
 			next: at => this.nextOf(at),
 			end:  at => {
-				const named = at.named ?? (at.viaAccess ? [] : functionsNamedBy(this.graph, at.id));
+				const named = at.named ?? functionsNamedBy(this.graph, at.id);
 				/* what names nothing may once there are more definitions */
 				return at.named = named.length > 0 ? named : undefined;
 			}
@@ -1364,7 +1364,9 @@ function functionSourcesOf(graph: DataflowGraph, call: DataflowGraphVertexFuncti
 		return reads;
 	}
 	const walks = graph.view(FunctionWalks);
-	const named = new Set(reads.values().flatMap(id => walks.namedFrom(walks.stateOf(id, false))));
+	/* the field of an environment reads the definition binding it (`assign("f", "g", envir = e)`) */
+	const bound = reads.values().flatMap(id => DfgVertex.hasOrigin(graph.getVertex(id), BuiltInProcName.Access) ? Dataflow.targetsOf(graph, id, EdgeType.Reads) : []);
+	const named = new Set(reads.union(new Set(bound)).values().flatMap(id => walks.namedFrom(walks.stateOf(id, false))));
 	return reads.union(new Set(named.values().flatMap(functions => functions)));
 }
 

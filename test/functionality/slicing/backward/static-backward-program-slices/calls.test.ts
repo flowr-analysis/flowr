@@ -1669,6 +1669,9 @@ describe('Primer', { concurrent: false }, withShell(shell => {
 			['a method of a built-in generic reads what is bound at the call', 'k <- 3\nlength.cl <- function(x) k\no <- structure(1, class = "cl")\nb <- length(o)\nk <- 9\nprint(b)', '6@print', 'k <- 3\nlength.cl <- function(x) k\no <- structure(1, class = "cl")\nb <- length(o)\nprint(b)'],
 			['a nested replacement runs the getter it names', '`f<-` <- function(x, value) value\nf <- function(x) x\nv <- c(1, 2)\nf(v)[2] <- 5\nprint(v)', '5@print'],
 			['do.call evaluates a literal list eagerly', 'f <- function(x) 1\na <- 2\nk <- do.call(f, list(a))\nprint(k)', '4@print'],
+			['do.call of a function named in an environment', 'f <- function() 7\ne <- new.env()\ne$n <- "f"\nprint(do.call(e$n, list()))', '4@print'],
+			['do.call of a function named by assign', 'f <- function() 7\ne <- new.env()\nassign("n", "f", envir = e)\nprint(do.call(e$n, list()))', '4@print'],
+			['do.call of a function named in an environment handed over', 'f <- function() 7\ne <- new.env()\ne$n <- "f"\nrun <- function(o) do.call(o$n, list())\nprint(run(e))', '5@print'],
 			['a condition signaled within an argument reaches the handler forcing it', 'f <- function(x) tryCatch(x, warning = function(w) "w")\nr <- f({ warning("boom"); 2 })\nprint(r)', '3@print'],
 			['a function stored as an attribute keeps its body', 'x <- 5\nattr(x, "fn") <- function() 9\nprint(attr(x, "fn")())', '3@print']
 		];

@@ -33,7 +33,7 @@ import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RParameter } from '../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { isNotUndefined } from '../../util/assert';
-import { memoize } from '../../util/collections/defaultmap';
+import { getOrSet, memoize } from '../../util/collections/defaultmap';
 import { Dataflow } from '../graph/df-helper';
 import { readByEvaluatedCode } from './evaluated-code';
 import { isTemplate, rewrittenDefinitions } from './rewritten-definitions';
@@ -126,6 +126,8 @@ interface StrictnessState {
 	readonly rewritten:  (graph: DataflowGraph) => ReadonlySet<NodeId>
 	/** the definitions a call without a linked target leads back to, see {@link boundParameters} */
 	readonly untargeted: Map<NodeId, readonly NodeId[]>
+	/** the names each definition is bound to, see {@link linksItsName} */
+	readonly boundAs:    Map<NodeId, readonly (BrandedIdentifier | undefined)[]>
 	/** whether a call of a function flowR states nothing about leaves the question open, see {@link FunctionStrictnessesOptions#knownOnly} */
 	readonly knownOnly:  boolean
 	/** the strictness of each definition asked for, a cycle of definitions settled together */
@@ -212,6 +214,7 @@ function strictnessStateOf(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerConte
 		branches:   branchOutcomes(graph, constantBranches ? ctx : undefined, anyCall),
 		rewritten:  memoize(rewrittenDefinitions),
 		untargeted: new Map(),
+		boundAs:    new Map(),
 		knownOnly,
 		solver:     new DemandSolver({
 			transfer:  id => computeStrictness(id, state),
@@ -374,14 +377,16 @@ function boundParameters(call: DataflowGraphVertexFunctionCall, argument: NodeId
 }
 
 /** Whether a function the call is linked to is bound under the name it calls (`outer <- function(y) y`, even if base has an `outer`), not just a method its generic may pick. */
-function linksItsName(call: DataflowGraphVertexFunctionCall, idMap: AstIdMap, graph: DataflowGraph): boolean {
+function linksItsName(call: DataflowGraphVertexFunctionCall, idMap: AstIdMap, { graph, boundAs }: StrictnessState): boolean {
 	const name = Identifier.getName(call.name);
-	return Dataflow.calleeIdsOf(graph, call.id).some(fn => Dataflow.sourcesOf(graph, fn, EdgeType.DefinedBy).some(t => NodeId.recoverBareName(t, idMap) === name));
+	return Dataflow.calleeIdsOf(graph, call.id).some(fn =>
+		getOrSet(boundAs, fn, () => Dataflow.sourcesOf(graph, fn, EdgeType.DefinedBy).map(t => NodeId.recoverBareName(t, idMap))).includes(name)
+	);
 }
 
 /** Whether handing `argument` to `call` forces it. */
 function forcedByCallee(call: DataflowGraphVertexFunctionCall, argument: NodeId, idMap: AstIdMap, state: StrictnessState): Ternary {
-	const ofProgram = linksItsName(call, idMap, state.graph);
+	const ofProgram = linksItsName(call, idMap, state);
 	if(!ofProgram && Dataflow.targetsOf(state.graph, call.id, EdgeType.Calls).some(NodeId.isBuiltIn)) {
 		/* a library function, linked to the methods of the program it may dispatch to on its way, which say nothing of what it does with the argument itself */
 		const index = argumentIndex(call, argument, idMap);

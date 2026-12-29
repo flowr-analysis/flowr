@@ -389,7 +389,7 @@ function linkArguments(args: readonly FunctionArgument[], params: readonly RPara
 	const known = unknown.length === 0 ? args : args.filter(a => !unknown.includes(FunctionArgument.getId(a) ?? ''));
 	const matched = matchArgumentsToParameters(graphArgumentNames(known), names);
 	const dots = names.indexOf(DotsParameterName);
-	const elements = dots < 0 ? undefined : elementReadsOf(params[dots].name.info.id, graph);
+	const elements = dots < 0 || !matched.includes(dots) ? undefined : elementReadsOf(params[dots].name.info.id, graph);
 	function link(aid: NodeId, pid: NodeId) {
 		graph.addEdge(aid, pid, EdgeType.DefinesOnCall);
 		graph.addEdge(pid, aid, EdgeType.DefinedByOnCall);

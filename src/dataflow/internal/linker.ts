@@ -494,7 +494,7 @@ export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: No
 	}
 }
 
-/** A write in a nested function only runs when that function is called, so each of the writes reads the calls leading there from outside of `fnId`, which `id` calls, and `scope`. */
+/** A write in a nested function only runs when that function is called, so each of the writes reads the calls leading there from outside of `fnId`, which `id` calls, and `scope`; many pairs share the first write instead, see {@link MaxPairsOfUses}. */
 function linkWritesToCallers(graph: DataflowGraph, id: NodeId, fnId: NodeId | undefined, scope: NodeId | undefined, accesses: readonly FieldAccess[], idMap: AstIdMap): void {
 	const callers = graph.view(NewCallers);
 	const stopsAt = (fn: NodeId | undefined) => fn === undefined || fn === fnId || fn === scope;
@@ -503,7 +503,12 @@ function linkWritesToCallers(graph: DataflowGraph, id: NodeId, fnId: NodeId | un
 		if(stopsAt(runBy) || callers.of(runBy as NodeId, writes).length === 0) {
 			continue;
 		}
+		const [shared] = writes;
 		for(const write of writes) {
+			if(write !== shared && writes.length * graph.edgesFrom(shared).size > MaxPairsOfUses) {
+				graph.addEdge(write, shared, EdgeType.Reads);
+				continue;
+			}
 			const running = new Set([runBy]);
 			for(const fn of running) {
 				for(const caller of stopsAt(fn) ? [] : callers.of(fn as NodeId, write)) {
@@ -539,7 +544,7 @@ interface EnvironmentUse {
 const OnlyPassesOn = [BuiltInProcName.List, BuiltInProcName.Vector, BuiltInProcName.Assignment, BuiltInProcName.SuperAssignment, BuiltInProcName.Replacement, BuiltInProcName.Access,
 	BuiltInProcName.ExpressionList, BuiltInProcName.IfThenElse, BuiltInProcName.Return];
 
-/** With more pairs of a read and a write of an environment than this, all of its reads share the first write, which reads the others. */
+/** With more pairs than this of a read and a write of an environment, or of a write and a call running it, all of them go through the first write. */
 const MaxPairsOfUses = 4096;
 
 /** what may bind something in the environment it is handed, or in one within the list it is handed */

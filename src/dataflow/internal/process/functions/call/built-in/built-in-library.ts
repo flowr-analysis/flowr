@@ -59,6 +59,7 @@ import { uniqueArray } from '../../../../../../util/collections/arrays';
 import { datasetShape, datasetsOf } from '../../../../../../util/r-datasets';
 import { sexpTypeToReferenceType } from './built-in-load';
 import { CacheScope, GlobalCaches } from '../../../../../../util/global-caches';
+import { getOrSet } from '../../../../../../util/collections/defaultmap';
 
 /** Controls how {@link processLibrary} brings a package into scope. */
 export interface LibraryProcessorConfig extends BuiltInFnInfo {
@@ -424,19 +425,17 @@ export function dataLoadNodesForNamespace(env: REnvironmentInformation, name: Br
 	if(env.current.builtInEnv) {
 		return [];
 	}
-	function loadsOf(pkg: BrandedNamespace): NodeId[] {
-		const loads: NodeId[] = [];
-		for(const { t, n, d } of REnvironment.searchPath(env.current)) {
-			if(t === undefined) {
-				break;
-			} else if(n === pkg && d !== undefined) {
-				loads.push(d);
-			}
+	const loads = new Map<BrandedNamespace, NodeId[]>();
+	for(const e of REnvironment.searchPath(env.current)) {
+		if(e.t === undefined) {
+			break;
 		}
-		return loads;
+		if(e.n !== undefined && e.d !== undefined) {
+			getOrSet(loads, e.n, () => []).push(e.d);
+		}
 	}
-	const pkg = datasetShape(name, undefined, p => loadsOf(p).length > 0)?.pkg;
-	return pkg === undefined ? [] : loadsOf(pkg);
+	const pkg = loads.size === 0 ? undefined : datasetShape(name, undefined, p => loads.has(p))?.pkg;
+	return pkg === undefined ? [] : loads.get(pkg) ?? [];
 }
 
 /**
@@ -508,8 +507,7 @@ function selectExports(callables: readonly BrandedIdentifier[], spec: AttachSpec
 function lazyExports(pack: BrandedNamespace, exports: readonly AttachedExport[], ctx: ReadOnlyFlowrAnalyzerContext, definedAt: NodeId | undefined, cds?: readonly ControlDependency[], ns?: NamespaceInfo): LazyBindings {
 	const byName = new Map(exports.map(exp => [Identifier.getName(Identifier.make(exp.as, pack)), exp] as const));
 	const aliases = exports.filter(exp => exp.as !== exp.exported).map(exp => `${exp.as}=${exp.exported}`);
-	const renamed = new Set(byName.entries().filter(([name, exp]) => name !== exp.exported).map(([name]) => name));
-	return new LazyBindings(new Set(byName.keys()), name => [exportDefinition(pack, byName.get(name) as AttachedExport, ctx, definedAt, cds, ns)], `${pack}|${String(definedAt)}|${aliases.join(',')}|${ControlDependency.key(cds)}`, renamed);
+	return new LazyBindings(new Set(byName.keys()), name => [exportDefinition(pack, byName.get(name) as AttachedExport, ctx, definedAt, cds, ns)], `${pack}|${String(definedAt)}|${aliases.join(',')}|${ControlDependency.key(cds)}`);
 }
 
 /**

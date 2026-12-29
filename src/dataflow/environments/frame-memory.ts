@@ -235,13 +235,11 @@ export class LazyBindings implements MemoryView {
 	/**
 	 * @param bind   - builds the definitions of one name
 	 * @param origin - what, besides the names, decides what `bind` returns, so the bindings can be told apart without building them
-	 * @param renamed - the names that bind an export of another name
 	 */
 	constructor(
 		private readonly names:   ReadonlySet<BrandedIdentifier>,
 		private readonly bind:    (name: BrandedIdentifier) => IdentifierDefinition[],
-		public readonly origin:   string,
-		public readonly renamed:  ReadonlySet<BrandedIdentifier>
+		public readonly origin:   string
 	) {}
 
 	public get(name: BrandedIdentifier): IdentifierDefinition[] | undefined {

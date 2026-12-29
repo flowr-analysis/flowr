@@ -23,7 +23,7 @@ import { cleanEnvOf, framesVisibleTo, popLocalEnvironment, pushLocalEnvironment 
 import { Frame, LazyBindings, type MemoryView } from './frame-memory';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { log } from '../../util/log';
-import { DefaultMap, getOrSet } from '../../util/collections/defaultmap';
+import { DefaultMap } from '../../util/collections/defaultmap';
 
 /** A single entry/scope within an {@link REnvironmentInformation} */
 export interface IEnvironment {
@@ -370,12 +370,9 @@ export class Environment implements IEnvironment {
 		return newEnvironment;
 	}
 
-	/**
-	 * Definitions within `other` replace those here by name; if all of `other`'s are maybe, they are appended instead (turning existing ones maybe too). Always recurses parents.
-	 * @param packages - shares the merged packages between many overwrites, see {@link PackageMerges}
-	 */
-	public overwrite(other: Environment | undefined, applyCds?: readonly ControlDependency[], packages?: PackageMerges): Environment {
-		return this.merge(other, false, applyCds, packages);
+	/** Definitions within `other` replace those here by name; if all of `other`'s are maybe, they are appended instead (turning existing ones maybe too). Always recurses parents. */
+	public overwrite(other: Environment | undefined, applyCds?: readonly ControlDependency[]): Environment {
+		return this.merge(other, false, applyCds);
 	}
 
 	/** Adds all writes of `other` to this environment (`other`'s operations *might* happen). Always recurses parents. */
@@ -383,11 +380,11 @@ export class Environment implements IEnvironment {
 		return this.merge(other, true);
 	}
 
-	private merge(other: Environment | undefined, append: boolean, applyCds?: readonly ControlDependency[], packages?: PackageMerges): Environment {
+	private merge(other: Environment | undefined, append: boolean, applyCds?: readonly ControlDependency[]): Environment {
 		if(!other || this === other) {
 			return this;
 		}
-		const shortcut = this.mergeShortcut(other, append, applyCds, packages);
+		const shortcut = this.mergeShortcut(other, append, applyCds);
 		if(shortcut !== undefined) {
 			return shortcut;
 		}
@@ -404,17 +401,16 @@ export class Environment implements IEnvironment {
 				frame.set(key, joined);
 			}
 		}
-		const out = this.derive(append ? this.parent.append(other.parent) : this.parent.overwrite(other.parent, applyCds, packages));
+		const out = this.derive(append ? this.parent.append(other.parent) : this.parent.overwrite(other.parent, applyCds));
 		out.superMemory ??= other.superMemory;
 		out.adoptFrame(frame, frame === this.frame || frame === other.frame);
 		return out;
 	}
 
 	/** The environment a merge with `other` settles on without touching either memory, `undefined` if the memories have to be merged. */
-	private mergeShortcut(other: Environment, append: boolean, applyCds: readonly ControlDependency[] | undefined, packages: PackageMerges | undefined): Environment | undefined {
+	private mergeShortcut(other: Environment, append: boolean, applyCds: readonly ControlDependency[] | undefined): Environment | undefined {
 		if(this.t !== undefined || other.t !== undefined) {
-			const merge = () => this.mergePackageBlocks(other, append, applyCds);
-			return packages === undefined ? merge() : getOrSet(packages.get(this), other, merge);
+			return this.mergePackageBlocks(other, append, applyCds);
 		}
 		return this.builtInEnv || this.n !== other.n ? this : undefined;
 	}
@@ -746,7 +742,7 @@ function maybeLayer(this: void, layer: Environment, cds?: readonly ControlDepend
 	const lazy = memory instanceof Frame ? memory.lazy() : undefined;
 	out.adoptMap(lazy === undefined
 		? new Map([...memory].map(([name, defs]) => [name, asMaybe(defs)]))
-		: new LazyBindings(new Set(lazy.keys()), name => asMaybe(lazy.get(name) ?? []), `maybe|${ControlDependency.key(cds)}|${lazy.origin}`, lazy.renamed));
+		: new LazyBindings(new Set(lazy.keys()), name => asMaybe(lazy.get(name) ?? []), `maybe|${ControlDependency.key(cds)}|${lazy.origin}`));
 	return out;
 }
 
@@ -758,12 +754,6 @@ function joinDefinitions(this: void, old: IdentifierDefinition[] | undefined, va
 	const joinsOld = old !== undefined && (append || values.length === 0 || values.some(v => v.cds !== undefined));
 	return joinsOld ? uniqueMergeValuesInDefinitions(old, values) : values;
 }
-
-/**
- * The attached packages of one environment overwritten by those of another. The calls of a program see thousands of environments over a few
- * dozen sets of packages, so whoever overwrites the same environment by all of them merges each set once. Not to be kept once an environment changes.
- */
-export type PackageMerges = DefaultMap<Environment, Map<Environment, Environment>>;
 
 /** Splits a package block (a contiguous run of attached-package layers, see {@link EnvType}) into its layers and the env below them. */
 function splitLibraryLayers(this: void, env: Environment): [Environment[], Environment] {

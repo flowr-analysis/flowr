@@ -82,12 +82,6 @@ export function memoize<K, V>(fn: (key: K) => V, reentry?: { readonly answer: V 
 	};
 }
 
-/** `fn`, answered once per object for as long as that object lives, see {@link memoize}. */
-export function memoizeWeakly<K extends object, V extends NonNullable<unknown>>(fn: (key: K) => V): (key: K) => V {
-	const known = new WeakMap<K, V>();
-	return key => getOrSet(known, key, () => fn(key));
-}
-
 /** The value of `key` in `map`, created by `create` and stored first if there is none (an `undefined` value counts as none). */
 export function getOrSet<K, V>(map: { get(key: K): V | undefined, set(key: K, value: V): unknown }, key: K, create: () => NoInfer<V>): V {
 	let value = map.get(key);

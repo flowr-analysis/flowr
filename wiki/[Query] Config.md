@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-26, 07:26:13 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-29, 18:53:57 UTC (v2.17.24), do not edit directly._
 <h2 id="Config Query">Config Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the current configuration of flowR.\
@@ -15,7 +15,7 @@ Please note that, in the REPL, a special syntax starting with `+` (which should 
 
 ```shell
 $ docker run -it --rm eagleoutice/flowr # or npm run flowr 
-flowR repl v2.17.23, R v4.6.2 (r-shell engine)
+flowR repl v2.17.24, R v4.6.2 (r-shell engine)
 R> :query @config +solver.slicer.threshold=10000
 ```
 
@@ -38,7 +38,7 @@ one path segment and `**` any number. This only reads, setting a value still nam
 
 ```shell
 $ docker run -it --rm eagleoutice/flowr # or npm run flowr 
-flowR repl v2.17.23, R v4.6.2 (r-shell engine)
+flowR repl v2.17.24, R v4.6.2 (r-shell engine)
 R> :query @config **.enabled
 ```
 
@@ -77,6 +77,8 @@ Query: config (0 ms)
            Should we include eval(parse(text="...")) calls in the dataflow graph?
        - solver.instrument (object)
            - dataflowExtractors: undefined (any)
+       - solver.limits (object): undefined
+           Where the analysis stops looking for a more precise answer. Higher limits are more precise but slower.
        - solver.maxOverlayDepth (number): 4
            How many binding overlays may stack on one environment frame before a write flattens them (default 4); a pure performance knob, trading lookup cost against copy cost without changing any result.
        - solver.resolveSource (object)

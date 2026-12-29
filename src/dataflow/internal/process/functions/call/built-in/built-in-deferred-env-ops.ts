@@ -31,13 +31,14 @@ import { recordFound } from '../../../../linker';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../../../../project/context/flowr-analyzer-context';
 import { StackEnvKind } from '../../../../../environments/default-builtin-config/shared-configs';
 import { callerGenerationsOf, stackEnvKindOf } from './built-in-stack-env';
-import { environmentInField, rootOfField, EnvironmentProducers, holdsValueOf, MaxObjectDepth, rebindAliases, rebindHolders, seenFrom } from './built-in-envir-utils';
+import { environmentInField, rootOfField, EnvironmentProducers, holdsValueOf, rebindAliases, rebindHolders, seenFrom } from './built-in-envir-utils';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { noteOwnMethod } from './built-in-expression-list';
 import { DefaultMap, memoize } from '../../../../../../util/collections/defaultmap';
 import { type AnswersByVertex, DerivedAnswers } from '../../../../../graph/graph-view';
 import { resolveListToEnvState } from './built-in-list';
+import { limits } from '../../../../../limits';
 
 const OpOfProcessor: Partial<Record<BuiltInProcName, EnvOpKind>> = {
 	[BuiltInProcName.Assignment]: EnvOpKind.Define,
@@ -380,7 +381,7 @@ interface ExpressionInRun {
 /** What `id` has its value from, following the variables of the functions run and what their calls hand over. */
 function sourceIn(id: NodeId, run: Run | undefined, { graph, idMap }: Pick<Run, 'graph' | 'idMap'>, depth = 0): ExpressionInRun | undefined {
 	const node = idMap.get(id);
-	if(node === undefined || depth > MaxObjectDepth) {
+	if(node === undefined || depth > limits.objectDepth) {
 		return undefined;
 	} else if(!RSymbol.is(node)) {
 		const returned = RFunctionCall.is(node) || RAccess.is(node) ? [] : Dataflow.targetsOf(graph, id, EdgeType.Returns);
@@ -400,7 +401,7 @@ function sourceIn(id: NodeId, run: Run | undefined, { graph, idMap }: Pick<Run, 
 
 /** The variables holding the environment `id` names in the function `run`, as `environment` knows them at the call being linked. */
 function environmentsAt(id: NodeId, run: Run | undefined, ast: Pick<Run, 'graph' | 'idMap'>, environment: REnvironmentInformation, depth = 0): readonly EnvHolderDefinition[] | undefined {
-	const source = depth > MaxObjectDepth ? undefined : sourceIn(id, run, ast);
+	const source = depth > limits.objectDepth ? undefined : sourceIn(id, run, ast);
 	if(source === undefined) {
 		return undefined;
 	} else if(RSymbol.is(source.node)) {

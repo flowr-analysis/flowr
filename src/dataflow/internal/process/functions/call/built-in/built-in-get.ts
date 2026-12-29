@@ -31,6 +31,7 @@ import { MatchArgs } from '../../../../../graph/match-args';
 import { callFnProps } from '../../../../../environments/query-fn-props';
 import { recordFound } from '../../../../linker';
 import { markLocking } from './built-in-ambient-state';
+import { limits } from '../../../../../limits';
 
 /** One symbol per constant name the first argument of `get` denotes, so the lookup is processed like a plain read of them. */
 export function synthesizeTargets<OtherInfo>(
@@ -87,9 +88,6 @@ function isCalled(lookup: NodeId, graph: DataflowGraph, environment: REnvironmen
 	});
 }
 
-/** How many functions a lookup of an unknown name may run. With more, it is just an unknown function, as linking all of them makes every program one call graph. */
-const MaxFunctionsOfUnknownName = 32;
-
 /** Links a lookup whose name was not known where it is written (`f <- function(n) get(n)()`) to the definitions of every name that reaches it, through the parameters of the calls linked so far, seen from where it is written (`environment` holds the global names at the calls of the enclosing function). */
 export function linkComputedLookup(graph: DataflowGraph, vertex: DataflowGraphVertexFunctionCall, environment: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, runsOnceAt: RNode<ParentInformation> | undefined): boolean {
 	const name = lookedUpName(vertex);
@@ -114,7 +112,7 @@ export function linkComputedLookup(graph: DataflowGraph, vertex: DataflowGraphVe
 			graph.addEdge(vertex.id, def, EdgeType.Reads);
 		}
 		const runs = returns && isCalled(vertex.id, graph, environment) ? seen.filter(def => Dataflow.valueSources(def, graph)?.some(o => DfgVertex.isFunctionDefinition(graph.getVertex(o)))) : [];
-		if(runs.length <= MaxFunctionsOfUnknownName) {
+		if(runs.length <= limits.functionsOfUnknownName) {
 			for(const def of runs) {
 				graph.addEdge(vertex.id, def, EdgeType.Returns);
 			}

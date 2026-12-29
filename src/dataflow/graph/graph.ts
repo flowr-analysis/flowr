@@ -25,6 +25,7 @@ import { activeDataflowBudget } from '../../gas';
 import { AmbientAccess, type AmbientAccessNames } from './ambient-access';
 import type { LinkedFunctionResolver } from '../internal/linker';
 import type { GraphView, GraphViewClass } from './graph-view';
+import { limits } from '../limits';
 
 /** Describes the information we store per function body. */
 export type DataflowFunctionFlowInformation = Omit<DataflowInformation, 'graph' | 'exitPoints'>  & { graph: Set<NodeId> };
@@ -101,9 +102,6 @@ export const NoEdges: ReadonlyMap<NodeId, never> = new Map<NodeId, never>();
 
 /** what the walks for call targets follow or ask of the edges leaving a function call, where they go on to what it hands back and nothing else */
 const CallWalkBits = EdgeType.Returns | EdgeType.Argument | EdgeType.Calls;
-
-/** from this many edges at a vertex on, {@link DataflowGraph#edgesWith} keeps those it hands out */
-const ManyEdges = 64;
 
 /** Resolves the `pkg::fn` name of the call `id`, without and with the base-R qualification. Passed to {@link DataflowGraph#qualify}, which caches what it returns. */
 export type CallQualifier =
@@ -330,7 +328,7 @@ export class DataflowGraph<
 	 */
 	public edgesWith(id: NodeId, types: EdgeType | number): Iterable<[NodeId, Edge]> {
 		const edges = this.edgeInformation.get(id);
-		if(edges === undefined || edges.size < ManyEdges) {
+		if(edges === undefined || edges.size < limits.wideVertexEdges) {
 			return edges ?? NoEdges;
 		}
 		return getOrSet(getOrSet(this.wideEdges, id, () => new Map()), types, () => edges.entries().filter(([, e]) => DfEdge.includesType(e, types)).toArray());

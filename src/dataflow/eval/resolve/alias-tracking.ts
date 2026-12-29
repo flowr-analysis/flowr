@@ -43,6 +43,7 @@ import { Resolve } from '../../environments/resolve-helper';
 import { NodeValue } from './node-value';
 import { Dataflow } from '../../graph/df-helper';
 import { ClosureFrames } from '../../graph/closure-frames';
+import { limits } from '../../limits';
 
 export type ResolveResult = Lift<ValueSet<Value[]>>;
 
@@ -449,9 +450,6 @@ function iteratedSequence(id: NodeId, graph: DataflowGraph, idMap: AstIdMap): RN
 	return sequence;
 }
 
-/** How many runs of a loop the value walk tells apart at most. */
-const MaxUnrolledRuns = 16;
-
 /** The processors that evaluate what they are given in the frame they are called in. */
 const SameFrameProcessors: readonly BuiltInProcName[] = [BuiltInProcName.ExpressionList, BuiltInProcName.Assignment, BuiltInProcName.Replacement, BuiltInProcName.IfThenElse, BuiltInProcName.ForLoop, BuiltInProcName.WhileLoop];
 
@@ -525,7 +523,7 @@ class LoopRuns {
 		if(RForLoop.is(node) && !this.cutShort(node.body)) {
 			const values = valueSetGuard(resolveIdToValue(node.vector.info.id, { ...this.info, blocked: new Set(this.info.blocked) }))?.elements;
 			const sequence = values?.length === 1 ? values[0] : undefined;
-			runs = sequence?.type === 'vector' && isValue(sequence.elements) && sequence.elements.length <= MaxUnrolledRuns && sequence.elements.every(isValue) ? sequence.elements : undefined;
+			runs = sequence?.type === 'vector' && isValue(sequence.elements) && sequence.elements.length <= limits.unrolledRuns && sequence.elements.every(isValue) ? sequence.elements : undefined;
 		} else if(RWhileLoop.is(node) && !this.cutShort(node.body)) {
 			runs = this.runsUntil(node.condition.info.id, loop, false);
 			runs = runs === undefined ? undefined : runs - 1;
@@ -539,7 +537,7 @@ class LoopRuns {
 
 	/** The first run of the loop whose check of `condition` surely ends it, as the check is `exitsWhen`: that of a `while` comes before the body of the run and sees what the run before left behind, that of a `repeat` at the end of the body. */
 	private runsUntil(condition: NodeId, loop: NodeId, exitsWhen: boolean): number | undefined {
-		for(let k = 1; k <= MaxUnrolledRuns + 1; k++) {
+		for(let k = 1; k <= limits.unrolledRuns + 1; k++) {
 			const values = valueSetGuard(resolveIdToValue(condition, { ...this.info, blocked: new Set(this.info.blocked), iterations: [{ loop, k }] }))?.elements;
 			const truth = values?.length === 1 ? RValue.truthOf(values[0]) : undefined;
 			if(truth === undefined) {
@@ -803,8 +801,6 @@ function callsBuiltInAndDefinition(edges: ReadonlyMap<NodeId, DfEdge>): boolean 
 type WalkContext = readonly [frames: readonly CallFrame[], iterations: readonly LoopIteration[]];
 const NoWalkContext: WalkContext = [[], []];
 
-/** How many frames of calls the walk keeps apart before it no longer tells them apart. */
-const MaxFrames = 8;
 /** The edges a value flows along from a use or definition to where it comes from. */
 const ValueFlowEdges = EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOnCall;
 /** The edges the value of a definition flows along to where it comes from. */
@@ -832,7 +828,7 @@ function framesIntoReturn(call: NodeId, target: NodeId, edges: ReadonlyMap<NodeI
 	}
 	const fn = RNode.strictlyEnclosingFunction(target, idMap);
 	if(fn !== undefined && edges.get(fn) !== undefined && DfEdge.includesType(edges.get(fn) as DfEdge, EdgeType.Calls)) {
-		return frames.length >= MaxFrames || frames.some(f => f.fn === fn) ? [] : [...frames, { fn, call, runs }];
+		return frames.length >= limits.valueFrames || frames.some(f => f.fn === fn) ? [] : [...frames, { fn, call, runs }];
 	}
 	return fn === RNode.strictlyEnclosingFunction(call, idMap) ? frames : [];
 }

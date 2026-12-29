@@ -28,6 +28,7 @@ import { addS3GenericsOfMethod } from '../environments/group-generics';
 import { getOrSet, memoize } from '../../util/collections/defaultmap';
 import { type BrandedIdentifier, type IdentifierDefinition, type InGraphIdentifierDefinition, ReferenceType, type ClassName } from '../environments/identifier';
 import { Resolve } from '../environments/resolve-helper';
+import { limits } from '../limits';
 
 /** The methods each method hands on to with `NextMethod()`, in the order they run. */
 export type NextMethods = ReadonlyMap<NodeId, readonly NodeId[]>;
@@ -41,11 +42,6 @@ export interface NarrowedDispatch {
 	/** the registrations the choice relies on beyond those of the methods, which the call depends on */
 	readonly reads?:   readonly NodeId[]
 }
-
-/** how many contexts of calls a dispatch is decided for on its own, beyond that all of them share one decision */
-const MaxDispatchContexts = 64;
-/** how many calls deep the contexts of a dispatch go, the call of the function holding it the first */
-export const MaxContextDepth = 3;
 
 /** One call a dispatch is decided for: the call of the function holding the dispatch (or holding the call one level up). */
 export interface DispatchContext {
@@ -205,12 +201,12 @@ export class DispatchNarrower {
 	/** Per call of the function holding the dispatch `call`, how `decide` narrows the dispatch for the classes the context of that call gives, and where that leaves more than one of `targets` beyond what `shared` rules out for every call, per call of the function holding that call in turn, up to a few calls deep. */
 	public perCall(call: NodeId, targets: ReadonlySet<NodeId>, shared: NarrowedDispatch | undefined, decide: (info: ClassFlowInfo) => NarrowedDispatch | undefined): DispatchContext[] | undefined {
 		const methods = [...targets].filter(t => DfgVertex.isFunctionDefinition(this.graph.getVertex(t)) && !shared?.excluded.has(t));
-		return methods.length < 2 ? undefined : this.contextsOf(call, new Map(), methods, decide, { left: MaxDispatchContexts });
+		return methods.length < 2 ? undefined : this.contextsOf(call, new Map(), methods, decide, { left: limits.dispatchContexts });
 	}
 
 	private contextsOf(inner: NodeId, context: CallContext, methods: readonly NodeId[], decide: (info: ClassFlowInfo) => NarrowedDispatch | undefined, budget: { left: number }): DispatchContext[] | undefined {
 		const fn = this.graph.isRoot(inner) ? undefined : RNode.strictlyEnclosingFunction(inner, this.info.idMap);
-		const callers = fn === undefined || context.has(fn) || context.size >= MaxContextDepth ? [] : Dataflow.sourcesOf(this.graph, fn, EdgeType.Calls);
+		const callers = fn === undefined || context.has(fn) || context.size >= limits.dispatchContextDepth ? [] : Dataflow.sourcesOf(this.graph, fn, EdgeType.Calls);
 		if(fn === undefined || callers.length === 0 || callers.length > budget.left || !calledByNameOnly(fn, callers, this.graph)) {
 			return undefined;
 		}
@@ -243,16 +239,13 @@ function calledByNameOnly(fn: NodeId, callers: readonly NodeId[], graph: Dataflo
 	return holders.values().some(isBinding) && holders.values().every(at => sources(at).every(s => holders.has(s) || callers.includes(s)));
 }
 
-/** how many calls deep {@link runsOnlyAfter} follows the calls of the function holding a call */
-const MaxOrderDepth = 3;
-
 /** Whether every run of `call` comes after the top-level `statement`, which runs once: `call` runs once after it, or it is in a function that only calls by name run, each of which only after the statement. */
 export function runsOnlyAfter(call: NodeId, statement: RNode<ParentInformation>, graph: DataflowGraph, depth = 0): boolean {
 	const at = ProgramOrder.runsOnceAt(call, graph);
 	if(at !== undefined) {
 		return ProgramOrder.offset(call, statement, graph) > 0;
 	}
-	const fn = depth >= MaxOrderDepth || graph.isRoot(call) || graph.idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(call, graph.idMap);
+	const fn = depth >= limits.orderDepth || graph.isRoot(call) || graph.idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(call, graph.idMap);
 	const callers = fn === undefined ? [] : Dataflow.sourcesOf(graph, fn, EdgeType.Calls);
 	return fn !== undefined && callers.length > 0 && calledByNameOnly(fn, callers, graph) && callers.every(c => runsOnlyAfter(c, statement, graph, depth + 1));
 }

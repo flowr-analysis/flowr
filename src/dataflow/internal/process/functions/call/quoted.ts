@@ -42,6 +42,7 @@ import { PrintWrites } from './built-in/built-in-ambient-state';
 import { stackEnvKindOf } from './built-in/built-in-stack-env';
 import { StackEnvKind } from '../../../../environments/default-builtin-config';
 import { BuiltInOperators } from '../../../../environments/default-builtin-config/base-operators';
+import { limits } from '../../../../limits';
 
 type Reach = NonNullable<ForceSites['reach']>;
 
@@ -265,9 +266,6 @@ export interface CapturedExpression {
 	readonly at:   NodeId
 }
 
-/** With more holders than this, a formula is taken to be evaluated anywhere, so its names read every binding they may see. */
-const MaxFormulaHolders = 1024;
-
 /** Links the names of the `formula` to what they are bound to where a call it is handed to later evaluates them, `fm <- y ~ x; x <- 2; lm(fm)`. */
 function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names: () => NameIndex, controlFlow: () => ControlFlowGraph | undefined, idMap: AstIdMap<Info & ParentInformation>): void {
 	const uses = [...RNode.collectAllIds(idMap.get(formula))].filter(id => DfgVertex.isUse(graph.getVertex(id)));
@@ -278,13 +276,13 @@ function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names
 	const holders = new Set([formula]);
 	const runs = new Set<NodeId>();
 	for(const [by, holder, edge] of Dataflow.usesOfValue(graph, holders)) {
-		if(holders.size > MaxFormulaHolders) {
+		if(holders.size > limits.formulaHolders) {
 			break;
 		} else if(holder !== formula && DfEdge.includesType(edge, EdgeType.Argument) && DfgVertex.isFunctionCall(graph.getVertex(by))) {
 			runs.add(by);
 		}
 	}
-	const anywhere = holders.size > MaxFormulaHolders;
+	const anywhere = holders.size > limits.formulaHolders;
 	const cfg = anywhere || runs.size > 0 ? controlFlow() : undefined;
 	if(cfg === undefined) {
 		return;

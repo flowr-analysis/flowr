@@ -57,6 +57,7 @@ import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/mod
 import { RParameter } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { removedNameOf } from '../../../../../environments/removal-marker';
 import { baseRExportOwner, isBaseRPackage } from '../../../../../../util/r-base-packages';
+import { limits } from '../../../../../limits';
 
 /**
  * Computes, for every function-definition vertex `F`, `summary(F) = own(F)` unioned with `summary(G)` over every transitive callee `G`.
@@ -704,9 +705,6 @@ export function settleConditionalWritesOfCalls(this: void, graph: DataflowGraph,
 	}
 }
 
-/** How many calls deep {@link PromiseOrder} follows a promise handed on, or a callee that writes. */
-const MaxPromiseHandOn = 4;
-
 /** When a promise is forced relative to the writes of the call it is handed to: `f <- function(a) { x <<- 2; a }` forces `a` only once `x` is replaced, so `f(x)` never sees what `x` held before the call. */
 export class PromiseOrder {
 	constructor(private readonly graph: DataflowGraph, private readonly idMap: AstIdMap) {}
@@ -768,7 +766,7 @@ export class PromiseOrder {
 				&& (this.assigns(a, name, BuiltInProcName.Assignment) || this.assigns(a, name, BuiltInProcName.SuperAssignment))));
 		}
 		const inner = this.callOf(statement);
-		const callee = inner === undefined || depth >= MaxPromiseHandOn ? undefined : this.topLevelTarget(inner);
+		const callee = inner === undefined || depth >= limits.promiseHandOn ? undefined : this.topLevelTarget(inner);
 		if(inner === undefined || callee === undefined) {
 			return false;
 		}
@@ -795,7 +793,7 @@ export class PromiseOrder {
 			}
 			/* `g(a)`: the promise is handed on, and `g` decides when it is forced */
 			const inner = this.callOf(statements[at]);
-			const callee = inner === undefined || depth >= MaxPromiseHandOn ? undefined : this.topLevelTarget(inner);
+			const callee = inner === undefined || depth >= limits.promiseHandOn ? undefined : this.topLevelTarget(inner);
 			const argument = this.idMap.get(read)?.info.parent;
 			const handed = argument === undefined ? undefined : this.idMap.get(argument);
 			if(inner === undefined || callee === undefined || !RArgument.is(handed) || handed.info.parent !== inner) {

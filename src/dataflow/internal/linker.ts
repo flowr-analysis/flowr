@@ -57,6 +57,7 @@ import { KeepsEntryNames } from '../fn/rewritten-definitions';
 import { closure, ReachSummaries, unionOfSets } from '../../util/fixpoint';
 import { Monoid } from '../../util/monoid';
 import { dataLoadNodesForNamespace } from './process/functions/call/built-in/built-in-library';
+import { limits } from '../limits';
 
 export type NameIdMap = DefaultMap<Identifier, IdentifierReference[]>;
 
@@ -99,9 +100,6 @@ export function produceNameSharedIdMap(references: IdentifierReference[]): NameI
 	return nameIdShares;
 }
 
-/** how many vertices the walk for the holders of an instance visits before it settles for what it found */
-const MaxInstanceFlow = 64;
-
 /** what an instance is followed along, see {@link instanceDefinitions} */
 const InstanceEdges = EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOnCall | EdgeType.Returns;
 
@@ -109,7 +107,7 @@ const InstanceEdges = EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOn
 function instanceDefinitions(receiver: NodeId, graph: DataflowGraph, idMap: AstIdMap, seen: Set<NodeId>): readonly NodeId[] {
 	const definitions: NodeId[] = [];
 	const todo = [receiver];
-	for(let id = todo.pop(); id !== undefined && seen.size < MaxInstanceFlow; id = todo.pop()) {
+	for(let id = todo.pop(); id !== undefined && seen.size < limits.instanceFlow; id = todo.pop()) {
 		if(seen.has(id)) {
 			continue;
 		}
@@ -494,7 +492,7 @@ export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: No
 	}
 }
 
-/** A write in a nested function only runs when that function is called, so each of the writes reads the calls leading there from outside of `fnId`, which `id` calls, and `scope`; many pairs share the first write instead, see {@link MaxPairsOfUses}. */
+/** A write in a nested function only runs when that function is called, so each of the writes reads the calls leading there from outside of `fnId`, which `id` calls, and `scope`; many pairs share the first write instead, see `limits.pairsOfUses`. */
 function linkWritesToCallers(graph: DataflowGraph, id: NodeId, fnId: NodeId | undefined, scope: NodeId | undefined, accesses: readonly FieldAccess[], idMap: AstIdMap): void {
 	const callers = graph.view(NewCallers);
 	const stopsAt = (fn: NodeId | undefined) => fn === undefined || fn === fnId || fn === scope;
@@ -505,7 +503,7 @@ function linkWritesToCallers(graph: DataflowGraph, id: NodeId, fnId: NodeId | un
 		}
 		const [shared] = writes;
 		for(const write of writes) {
-			if(write !== shared && writes.length * graph.edgesFrom(shared).size > MaxPairsOfUses) {
+			if(write !== shared && writes.length * graph.edgesFrom(shared).size > limits.pairsOfUses) {
 				graph.addEdge(write, shared, EdgeType.Reads);
 				continue;
 			}
@@ -543,9 +541,6 @@ interface EnvironmentUse {
 /** what looks into nothing it is handed, what its result is used for counts on its own, as do the uses in the body of a function */
 const OnlyPassesOn = [BuiltInProcName.List, BuiltInProcName.Vector, BuiltInProcName.Assignment, BuiltInProcName.SuperAssignment, BuiltInProcName.Replacement, BuiltInProcName.Access,
 	BuiltInProcName.ExpressionList, BuiltInProcName.IfThenElse, BuiltInProcName.Return];
-
-/** With more pairs than this of a read and a write of an environment, or of a write and a call running it, all of them go through the first write. */
-const MaxPairsOfUses = 4096;
 
 /** what may bind something in the environment it is handed, or in one within the list it is handed */
 const WritesHandedEnvironment = [BuiltInProcName.Eval, BuiltInProcName.Local, BuiltInProcName.With, BuiltInProcName.ListToEnv, BuiltInProcName.Rm];
@@ -629,7 +624,7 @@ function maySeeWrite(read: EnvironmentUse, write: EnvironmentUse, graph: Dataflo
 	return read.id !== write.id && !tracked && mayMeet && !ProgramOrder.runsBefore(read.id, write.id, graph);
 }
 
-/** Links the reads to the writes they may see and hands back these writes; many pairs share the first write instead, see {@link MaxPairsOfUses}. */
+/** Links the reads to the writes they may see and hands back these writes; many pairs share the first write instead, see `limits.pairsOfUses`. */
 function linkReadsToWrites(reads: ReadonlyMap<NodeId, EnvironmentUse>, writes: ReadonlyMap<NodeId, EnvironmentUse>, edges: PendingEdges, maySee: (read: EnvironmentUse, write: EnvironmentUse) => boolean): Set<NodeId> {
 	const seen = new Set<NodeId>();
 	const link = (from: NodeId, to: NodeId) => {
@@ -639,7 +634,7 @@ function linkReadsToWrites(reads: ReadonlyMap<NodeId, EnvironmentUse>, writes: R
 		}
 	};
 	const [shared] = writes.values();
-	if(reads.size * writes.size > MaxPairsOfUses) {
+	if(reads.size * writes.size > limits.pairsOfUses) {
 		for(const read of reads.values()) {
 			link(read.id, shared.id);
 		}
@@ -1003,14 +998,6 @@ function findCallTargets(call: NodeId, graph: DataflowGraph, environment: REnvir
 	return [...all];
 }
 
-/**
- * The steps a walk for the function definitions reads evaluate to takes with the calls it is in before it forgets them: the
- * walk keeps apart what a parameter holds in each call of a function, so a program whose functions call each other a lot
- * (thousands of calls, as in a package) has it visit every vertex once per call. Without the calls, a visit covers them all,
- * which reaches the same functions and maybe more, so the walk stays sound, and all walks share what is found there (see {@link FunctionWalks#endsFrom}).
- */
-const MaxContextSensitiveSteps = 1024;
-
 /** The function definitions and built-ins reads may evaluate to. */
 export type LinkedFunctions = readonly [definitions: ReadonlySet<Required<DataflowGraphVertexFunctionDefinition>>, builtIns: ReadonlySet<BuiltIn>];
 
@@ -1046,7 +1033,7 @@ export function getAllLinkedFunctionDefinitions(functionDefinitionReadIds: Reado
 		const { state, call } = potential.pop() as StateInCall;
 		if(covered.has(state)) {
 			continue;
-		} else if(steps >= MaxContextSensitiveSteps) {
+		} else if(steps >= limits.contextSensitiveSteps) {
 			covered.add(state);
 			const further = walks.endsFrom(state);
 			if(addAnew(reached, further)) {

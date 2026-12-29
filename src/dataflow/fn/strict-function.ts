@@ -40,6 +40,7 @@ import { isTemplate, rewrittenDefinitions } from './rewritten-definitions';
 import { DemandSolver } from '../../util/fixpoint';
 import { ProgramOrder } from '../internal/program-order';
 import { callsRunningClosuresAround } from '../internal/process/functions/call/deferred';
+import { limits } from '../limits';
 
 /** How a function treats its parameters: R hands arguments over as promises, so a parameter is strict when calling the function is enough to force it. */
 export interface FunctionStrictness {
@@ -217,7 +218,7 @@ function strictnessStateOf(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerConte
 			equals:    sameStrictness,
 			/* a cycle starts out assuming every parameter is forced: a run that keeps recursing never returns, so that claims nothing */
 			initial:   id => uniform(parametersOf(id, graph), Ternary.Always),
-			rounds:    MaxCycleRounds,
+			rounds:    limits.strictnessRounds,
 			exhausted: id => uniform(parametersOf(id, graph), Ternary.Maybe)
 		})
 	};
@@ -546,9 +547,6 @@ function parameterIds(definition: NodeId, idMap: AstIdMap | undefined): readonly
 	const node = idMap?.get(definition);
 	return RFunctionDefinition.is(node) ? node.parameters.map(p => p.name.info.id) : [];
 }
-
-/** How many rounds a cycle of definitions gets to settle before all of them answer {@link Ternary#Maybe}. */
-const MaxCycleRounds = 8;
 
 function parametersOf(id: NodeId, graph: DataflowGraph): readonly NodeId[] {
 	const vertex = graph.getVertex(id);

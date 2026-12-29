@@ -23,6 +23,7 @@ import { s4GroupGenericsOf } from '../environments/group-generics';
 import { uniqueArray } from '../../util/collections/arrays';
 import { CallSites } from './call-sites';
 import { getOrSet } from '../../util/collections/defaultmap';
+import { limits } from '../limits';
 
 /** What a class vector of a value stems from, which decides the dispatch that can use it. */
 export const enum ClassSource {
@@ -43,9 +44,6 @@ export interface ValueClass {
 /** What the class flow needs: a finished graph with its AST, and what value resolution needs. */
 export type ClassFlowInfo = ResolveInfo & { readonly graph: DataflowGraph, readonly idMap: AstIdMap };
 
-/** how many producers the walk for one value visits before it gives up */
-const MaxProducers = 64;
-
 /** One step of the walk: the class a producer makes, the values the class comes from, or `undefined` if not known. */
 type FlowStep = ValueClass | { readonly from: readonly NodeId[], readonly keepsAttribute?: boolean } | undefined;
 
@@ -60,7 +58,7 @@ export function classesOfValue(id: NodeId, info: ClassFlowInfo): readonly ValueC
 		if(seen.has(at)) {
 			continue;
 		}
-		if(seen.size >= MaxProducers) {
+		if(seen.size >= limits.classProducers) {
 			return undefined;
 		}
 		seen.add(at);
@@ -490,7 +488,7 @@ export function s4ActualClasses(bound: readonly (NodeId | undefined)[], info: Cl
 			return undefined;
 		}
 		tuples = tuples.flatMap(t => uniqueArray(classes as ClassName[]).map(c => [...t, c]));
-		if(tuples.length > MaxProducers) {
+		if(tuples.length > limits.classProducers) {
 			return undefined;
 		}
 	}

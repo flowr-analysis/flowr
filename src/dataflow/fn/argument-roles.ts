@@ -25,6 +25,7 @@ import { RLogical } from '../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { happensInEveryBranch } from '../info';
 import { getOrSet } from '../../util/collections/defaultmap';
+import { limits } from '../limits';
 
 /** What a call states about one of its arguments, paired with the node that argument is. */
 type ArgumentProps = readonly (readonly [props: ArgProps, argument: NodeId])[];
@@ -32,16 +33,13 @@ type ArgumentProps = readonly (readonly [props: ArgProps, argument: NodeId])[];
 /** What a function does with its formals, as an {@link ArgProp} bitfield keyed by the id of each formal's name. */
 export type FunctionArgumentRoles = Record<NodeId, ArgProps>;
 
-/** How far a value is followed back: enough for `y <- x; y`, not a whole slice. */
-export const DefaultDepth = 6;
-
 /** What to ask for beyond the definitions themselves, see {@link argumentRolesOfFunctions}. */
 export interface ArgumentRolesOptions {
 	/** how to ask what a built-in states, so a configured or overwritten one answers */
 	readonly ctx?:      ReadOnlyFlowrAnalyzerContext
 	/** the native routines of the analyzed package, which flowR cannot read off its compiled code itself */
 	readonly natives?:  readonly SigNativeRoutineInfo[]
-	/** how far a value is followed back through names and calls (default {@link DefaultDepth}) */
+	/** how far a value is followed back through names and calls (default `limits.argumentRoleDepth`) */
 	readonly maxDepth?: number
 }
 
@@ -79,7 +77,7 @@ interface RoleState extends LookupState {
 	readonly sameValue:  Map<NodeId, readonly [branches: readonly NodeId[], steps: readonly NodeId[]]>
 }
 
-function roleStateOf(graph: DataflowGraph, { ctx, maxDepth = DefaultDepth }: ArgumentRolesOptions): RoleState {
+function roleStateOf(graph: DataflowGraph, { ctx, maxDepth = limits.argumentRoleDepth }: ArgumentRolesOptions): RoleState {
 	return { graph, info: builtInLookup(ctx), maxDepth, args: new Map(), identities: new Map(), sameValue: new Map() };
 }
 

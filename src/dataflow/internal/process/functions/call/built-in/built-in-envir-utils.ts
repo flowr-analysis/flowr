@@ -52,6 +52,7 @@ import { BuiltInProcName } from '../../../../../environments/built-in-proc-name'
 import { FnSig } from '../../../../../environments/built-in-props';
 import { noteUnknownMethods, valuesBoundBy } from './built-in-expression-list';
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
+import { limits } from '../../../../../limits';
 
 function stackKindOf(envState: REnvironmentInformation): StackEnv | undefined {
 	return envState.current.globalEnv === true ? 'global' : envState.current.builtInEnv === true ? 'base' : isEnclosingFrame(envState) ? 'enclosing' : undefined;
@@ -553,15 +554,12 @@ export function holdsValueOf(holder: Pick<IdentifierDefinition, 'nodeId'>, graph
 	return sources !== undefined && sources.length > 0 && sources.every(v => origins.some(o => DfgVertex.hasOrigin(graph.getVertex(v), o)));
 }
 
-/** Follows the values of variables no deeper than this, `l <- list(l)` holds itself. */
-export const MaxObjectDepth = 8;
-
 /** Finds the objects expressions and variables hold as R shares them: `y <- x` and `l$d` of `l <- list(d = x)` are the object of `x`. */
 class SharedObjects {
 	constructor(private readonly environment: REnvironmentInformation, private readonly graph: DataflowGraph) {}
 
 	public of(node: RNode<ParentInformation> | undefined, depth = 0): NodeId[] {
-		if(node === undefined || depth > MaxObjectDepth) {
+		if(node === undefined || depth > limits.objectDepth) {
 			return [];
 		} else if(RSymbol.is(node)) {
 			return this.definitions(node.content).flatMap(d => this.boundTo(d, depth + 1));
@@ -591,7 +589,7 @@ class SharedObjects {
 	}
 
 	private elementsOf(def: InGraphIdentifierDefinition, depth = 0): readonly RArgument<ParentInformation>[] {
-		return depth > MaxObjectDepth ? [] : valuesBoundBy(def.nodeId, def.value, this.graph)
+		return depth > limits.objectDepth ? [] : valuesBoundBy(def.nodeId, def.value, this.graph)
 			.flatMap(v => RSymbol.is(v) ? this.definitions(v.content).flatMap(d => this.elementsOf(d, depth + 1)) : RFunctionCall.isNamed(v, 'list') && Resolve.isBuiltIn(v.functionName.content, this.environment, ReferenceType.Function) ? v.arguments : []).filter(a => a !== EmptyArgument);
 	}
 }

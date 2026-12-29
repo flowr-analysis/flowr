@@ -31,6 +31,7 @@ import type { ArgProps, FnSig } from '../environments/built-in-props';
 import { builtInLookup } from '../environments/query-fn-props';
 import type { BuiltInLookup } from '../fn/frame-reflection';
 import { getOrSet } from '../../util/collections/defaultmap';
+import { limits } from '../limits';
 
 /** The parameter each argument of a call binds. */
 export type ParameterOfArgument = ReadonlyMap<NodeId, NodeId>;
@@ -217,9 +218,6 @@ function formalsOf<Info extends ParentInformation>(this: void, call: RFunctionCa
 	return undefined;
 }
 
-/** At most this many argument lists the dots handed on through calls stand for, more make the binding unknown. */
-const MaxDotsExpansions = 16;
-
 /** The dots parameter the argument hands on (`g(...)`), if it is just that. */
 function dotsHandedOnBy(arg: FunctionArgument, graph: DataflowGraph): NodeId | undefined {
 	const node = arg === EmptyArgument ? undefined : graph.idMap?.get(arg.nodeId);
@@ -254,7 +252,7 @@ function forwardedArguments(args: readonly FunctionArgument[], graph: DataflowGr
 			return undefined;
 		}
 		lists = lists.flatMap(l => options.map(o => [...l, ...o]));
-		if(lists.length > MaxDotsExpansions) {
+		if(lists.length > limits.dotsExpansions) {
 			return undefined;
 		}
 	}
@@ -290,7 +288,7 @@ function handedToDots(dots: NodeId, graph: DataflowGraph, seen: Set<NodeId>): Fu
 	} finally {
 		seen.delete(dots);
 	}
-	return callers.length === 0 || lists.length > MaxDotsExpansions ? undefined : lists;
+	return callers.length === 0 || lists.length > limits.dotsExpansions ? undefined : lists;
 }
 
 /** The reads of the dots parameter `dots` per position they read (`..2`, `...elt(2)`), `undefined` unless the body reads the dots by position only. */

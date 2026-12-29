@@ -30,6 +30,7 @@ import { isBaseRPackage } from '../../../util/r-base-packages';
 import { RS3Generics } from '../../../data/r-s3-generics.generated';
 import { uniqueArray } from '../../../util/collections/arrays';
 import { Record } from '../../../util/record';
+import { limits } from '../../limits';
 
 /** What a function asks of its calls: the conditions of its guards over its formals, and the formals a call has to give. */
 export interface FunctionContract {
@@ -67,9 +68,6 @@ export interface ContractScope {
 	/** what {@link CallSites.readsParameter} answered so far */
 	readonly parameterReads:  Map<NodeId, boolean>
 }
-
-/** How many combinations of the values the arguments may hold a condition is evaluated for. */
-const MaxCombinations = 64;
 
 const LoadingCalls: ReadonlySet<BrandedIdentifier> = new Set(['loadNamespace', 'requireNamespace', 'attachNamespace', 'registerS3method', 'source', 'sys.source', 'attach']);
 
@@ -270,7 +268,7 @@ function combinations(this: void, choices: ReadonlyMap<BrandedIdentifier, readon
 	let result = [new Map<BrandedIdentifier, GuardTerm>()];
 	for(const [name, literals] of choices) {
 		result = result.flatMap(binding => literals.map(l => new Map(binding).set(name, l)));
-		if(result.length > MaxCombinations) {
+		if(result.length > limits.guardCombinations) {
 			return undefined;
 		}
 	}

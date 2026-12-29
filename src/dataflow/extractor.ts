@@ -80,6 +80,7 @@ import { Record } from '../util/record';
 import { instrumentDataflowProgress } from './instrument/instrument-dataflow-progress';
 import { AnalysisPhase } from '../project/analysis-progress';
 import { setMaxOverlayDepth } from './environments/frame-memory';
+import { limits, useLimitsOf } from './limits';
 
 /** The best friend of {@link produceDataFlowGraph} and {@link processDataflowFor}. Maps every {@link RType} in the normalized AST to a processor. */
 export const processors: DataflowProcessors<ParentInformation> = {
@@ -489,9 +490,6 @@ function callActiveBindings(graph: DataflowGraph): void {
 	}
 }
 
-/** How many nodes the value of a called variable is followed through at most, see {@link linkCallsOfHandedOnFunctions}. */
-const MaxHandedOnSteps = 512;
-
 /**
  * A variable may hold a function of the program although nothing tells which (`gs <- lapply(1:2, function(i) fs[[i]]); for(g in gs) g(2)`),
  * so a call of it that has no known target may run each function its value is made from, and anything if there is too much to follow.
@@ -506,9 +504,9 @@ function linkCallsOfHandedOnFunctions(graph: DataflowGraph, environment: REnviro
 				functions.push(vertex);
 				return [];
 			}
-			return ++steps > MaxHandedOnSteps ? [] : Dataflow.targetsOf(graph, at, EdgeType.Reads | EdgeType.DefinedBy | EdgeType.Returns | EdgeType.Argument).filter(t => !NodeId.isBuiltIn(t));
+			return ++steps > limits.handedOnSteps ? [] : Dataflow.targetsOf(graph, at, EdgeType.Reads | EdgeType.DefinedBy | EdgeType.Returns | EdgeType.Argument).filter(t => !NodeId.isBuiltIn(t));
 		});
-		return { functions, complete: steps <= MaxHandedOnSteps };
+		return { functions, complete: steps <= limits.handedOnSteps };
 	});
 	for(const [id, call] of graph.verticesOfType(VertexType.FunctionCall)) {
 		if(call.onlyBuiltin || !RFunctionCall.isNamed(idMap.get(id)) || Dataflow.targetsOf(graph, id, EdgeType.Calls).length > 0) {
@@ -787,9 +785,6 @@ interface FileWriteLevel {
 	readonly calls:      readonly { readonly call: NodeId, readonly context: CallContext }[]
 }
 
-/** how many levels of calls {@link fileWriteLevels} follows: there is one per way to a write, so their number grows exponentially with how deep the functions call each other */
-const MaxFileWriteLevels = 5_000;
-
 /** The levels of calls that run the file write `writer`: the calls of the function holding it, then the calls of the function holding such a call, and so on. */
 function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, calledBy: (call: NodeId) => readonly NodeId[], recursiveCallsOf: (fn: NodeId) => readonly NodeId[]): FileWriteLevel[] | undefined {
 	const first = RNode.findEnclosing(writer, idMap, RFunctionDefinition.is);
@@ -814,7 +809,7 @@ function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, 
 	for(let item = queue.shift(); item !== undefined; item = queue.shift()) {
 		const { at, definition, context } = item;
 		const calls = callsOf.get(definition) ?? [];
-		if(calls.length === 0 || context.has(definition) || levels.length + queue.length > MaxFileWriteLevels) {
+		if(calls.length === 0 || context.has(definition) || levels.length + queue.length > limits.fileWriteLevels) {
 			return undefined;
 		}
 		levels.push({ at, definition, calls: calls.map(call => {
@@ -977,6 +972,7 @@ function extractDataFlowGraph<OtherInfo>(
 	ctx:         FlowrAnalyzerContext
 ): DataflowInformation {
 	setMaxOverlayDepth(ctx.config.solver.maxOverlayDepth);
+	useLimitsOf(ctx.config);
 	// we freeze the files here to avoid endless modifications during processing
 	const files = completeAst.ast.files.slice();
 	/* the project kind depends on the files considered, so a repeated analysis must not start from what the last one found */

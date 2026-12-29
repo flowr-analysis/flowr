@@ -8,7 +8,7 @@ import { type Fingerprint, envFingerprintFor } from './fingerprint';
 import { VisitingQueue } from './visiting-queue';
 import { UnusedDefaults } from './unused-defaults';
 import { activeEnvironments, assignmentHidingValue, bodiesTakenAsValues, callsDecidingInSlice, callsRuledOutAt, printedClosures, deferringCall, handleReturns, includeCalleesOfDefinition, namesLookedUp, ruledOutInSlice, ruledOutVia, sliceForCall, sliceReachesFunctionInterface } from './slice-call';
-import { MaxContextDepth, methodOnlyEdges } from '../../dataflow/internal/dispatch-linking';
+import { methodOnlyEdges } from '../../dataflow/internal/dispatch-linking';
 import type { AstIdMap, NormalizedAst, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { REnvironmentInformation } from '../../dataflow/environments/environment';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -32,6 +32,7 @@ import type { GasOverrides } from '../../gas';
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { getOrSet, memoize } from '../../util/collections/defaultmap';
+import { limits, useLimitsOf } from '../../dataflow/limits';
 
 /** Options for {@link staticSlice}. */
 export interface StaticSliceOptions {
@@ -77,6 +78,7 @@ export interface StaticSliceOptions {
  */
 export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> {
 	const { ctx, info, cache, sliceGraph } = options;
+	useLimitsOf(ctx.config);
 	const { idMap } = options.ast;
 	/* a name of its own (the `print` of `base::print(x)`) stands for the call it names */
 	const ids = options.ids.map(id => RRole.of(id, idMap) === RoleInParent.FunctionCallName ? idMap.get(id)?.info.parent ?? id : id);
@@ -590,7 +592,7 @@ function writesWithinCallees(seeds: Iterable<NodeId>, graph: DataflowGraph, call
 	for(let next = calls.pop(); next !== undefined; next = calls.pop()) {
 		const [call, via] = next;
 		const ruledOut = ruledOutVia((graph.getVertex(call) as Partial<DataflowGraphVertexFunctionCall> | undefined)?.ruledOutAt, via);
-		const chain = [call, ...via].slice(0, MaxContextDepth);
+		const chain = [call, ...via].slice(0, limits.dispatchContextDepth);
 		const callees = calleesOf(call).filter(t => !ruledOut.includes(t) && (via.length > 0 || ruledOutHere?.has(t) !== true));
 		/* a function runs the exit hooks it keeps (its definition calls them), and prints what they print */
 		for(const target of [...callees, ...callees.flatMap(calleesOf)]) {

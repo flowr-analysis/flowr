@@ -29,6 +29,7 @@ import { uniqueArray } from './util/collections/arrays';
 import { SecureMode } from './util/secure-mode';
 import type { BrandedNamespace } from './dataflow/environments/identifier';
 import { CacheScope, GlobalCaches } from './util/global-caches';
+import { DataflowLimits, type DataflowLimitValues } from './dataflow/limits';
 
 /** Marks an option that decides what flowR executes or loads, it is dropped from untrusted configs (see {@link FlowrConfig.fromFile}). */
 function securitySensitive<T extends Joi.Schema>(schema: T): T {
@@ -373,6 +374,8 @@ export interface FlowrConfig {
 		readonly transitiveSideEffectRounds?: number
 		/** How many binding overlays may stack on one environment frame before a write flattens them (default {@link DefaultMaxOverlayDepth}); trades lookup cost against copy cost and never changes a result. */
 		readonly maxOverlayDepth?:            number
+		/** Where the analysis stops looking for a more precise answer, see {@link DataflowLimits} for each limit and its default. */
+		readonly limits?:                     Partial<DataflowLimitValues>
 		/**
 		 * Packages to treat as attached without a `library()` call, on top of the base packages R attaches on
 		 * startup (see {@link AttachedBasePackages}, which a bare name resolves against without this option).
@@ -945,7 +948,9 @@ export const FlowrConfig = {
 			assumeAttachedPackages:     Joi.array().items(Joi.string()).optional().description('Packages to treat as attached without a `library()` call, so what the built-in configuration states about them applies to the analyzed code. The base packages R attaches on startup already resolve without it.'),
 			transitiveSideEffectRounds: Joi.number().min(1).optional().description(`How many rounds the transitive side-effect fixpoint may run before it is cut off (default ${DefaultTransitiveSideEffectRounds}); the propagation stops on its own as soon as a round adds nothing.`),
 			maxOverlayDepth:            Joi.number().min(0).optional().description(`How many binding overlays may stack on one environment frame before a write flattens them (default ${DefaultMaxOverlayDepth}); a pure performance knob, trading lookup cost against copy cost without changing any result.`),
-			instrument:                 Joi.object({
+			limits:                     Joi.object(Object.fromEntries(Object.entries(DataflowLimits).map(([limit, [value, bounds]]) => [limit, Joi.number().min(0).optional().description(`${bounds} (default ${value})`)])))
+				.optional().description('Where the analysis stops looking for a more precise answer. Higher limits are more precise but slower.'),
+			instrument: Joi.object({
 				dataflowExtractors: securitySensitive(Joi.any().optional()).description('These keys are only intended for use within code, allowing to instrument the dataflow analyzer!')
 			}),
 			resolveSource: Joi.object({

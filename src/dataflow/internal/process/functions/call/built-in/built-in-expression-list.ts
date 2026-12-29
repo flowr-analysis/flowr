@@ -64,6 +64,7 @@ import { isGroupGeneric, s3MethodPrefixesOf } from '../../../../../environments/
 import { InternalGenerics } from '../../../../../environments/default-builtin-config';
 import { CallProp, CallProps } from '../../../../../environments/built-in-props';
 import { Record } from '../../../../../../util/record';
+import { limits } from '../../../../../limits';
 
 /** Whether the definitions of this list among the `targets` of a read cover every branch, alone or together. */
 function coveredByListDefinitions(targets: readonly IdentifierDefinition[], listEnvironments: Set<NodeId>, sureWrites: ReadonlySet<NodeId>): boolean {
@@ -519,9 +520,6 @@ export function bindsUnknownNames(graph: DataflowGraph, environment: REnvironmen
 	}
 }
 
-/** How deep {@link cannotBeFunction} follows the values a symbol may hold. */
-const MaxValueDepth = 8;
-
 /** The values a definition binds: those it records, else the right-hand side of the plain assignment `x <- v` making it. */
 export function valuesBoundBy(definition: NodeId, recorded: readonly NodeId[] | undefined, graph: DataflowGraph): RNode<ParentInformation>[] {
 	if(recorded !== undefined && recorded.length > 0) {
@@ -537,7 +535,7 @@ export function functionsNamedBy(node: RNode<ParentInformation> | undefined, env
 	if(RFunctionDefinition.is(node)) {
 		return [node.info.id];
 	}
-	return node === undefined || !RSymbol.is(node) || depth >= MaxValueDepth ? [] : (Resolve.byNameAndType(node.content, environment, ReferenceType.Function) ?? []).filter(isInGraphDefinition)
+	return node === undefined || !RSymbol.is(node) || depth >= limits.symbolValueDepth ? [] : (Resolve.byNameAndType(node.content, environment, ReferenceType.Function) ?? []).filter(isInGraphDefinition)
 		.flatMap(d => valuesBoundBy(d.nodeId, d.value, graph)).flatMap(v => functionsNamedBy(v, environment, graph, depth + 1));
 }
 
@@ -545,7 +543,7 @@ export function functionsNamedBy(node: RNode<ParentInformation> | undefined, env
 export function cannotBeFunction(node: RNode<ParentInformation> | undefined, environment: REnvironmentInformation, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext | undefined, elements = false, depth = 0): boolean {
 	if(RConstant.is(node)) {
 		return true;
-	} else if(node === undefined || ctx === undefined || depth >= MaxValueDepth) {
+	} else if(node === undefined || ctx === undefined || depth >= limits.symbolValueDepth) {
 		return false;
 	} else if(RSymbol.is(node)) {
 		const definitions = Resolve.byName(node.content, environment);

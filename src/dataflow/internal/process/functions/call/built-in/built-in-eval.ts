@@ -45,6 +45,7 @@ import { synthesizedTargetId } from './built-in-get';
 import { evaluatesCapturedCode } from './built-in-ambient-state';
 import { callNamedFunction, resolveFunctionArgument, type ResolvedFunctionArgument } from './built-in-apply';
 import type { FunctionArgument } from '../../../../../graph/graph';
+import { limits } from '../../../../../limits';
 
 const SymbolConstructors: ReadonlySet<BrandedIdentifier> = new Set(['as.name', 'as.symbol']);
 const StringParsers: ReadonlySet<BrandedIdentifier> = new Set(['str2lang', 'str2expression']);
@@ -361,11 +362,8 @@ function namesSpelledBy<OtherInfo>(code: RNode<OtherInfo & ParentInformation>, d
 	return [...names];
 }
 
-/** how many strings code may stand for before it counts as unknown, as each of them is analyzed on its own */
-const MaxCodeStrings = 64;
-
 /** The strings the node may hold, those of a vector included, `undefined` if they are not known or too many. */
 function stringsOf<OtherInfo>(val: RNode<ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): string[] | undefined {
 	const strings = uniqueArray(val && NodeValue.stringsOf(val.info.id, data) || []);
-	return strings.length > 0 && strings.length <= MaxCodeStrings ? strings : undefined;
+	return strings.length > 0 && strings.length <= limits.codeStrings ? strings : undefined;
 }

@@ -1017,7 +1017,9 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 				}
 			}
 		}
-		const runInside = internal.length === 0 ? [] : internal.flatMap(methodsIn(methodEnvironment())).filter(m => !definedLater(m.nodeId));
+		/* they run within the built-in, so not if the program only calls a function of its own by that name */
+		const callsOwn = !treatAsS3 && !onlyBuiltin && targets.size > 0 && !targets.values().some(NodeId.isBuiltIn);
+		const runInside = internal.length === 0 || callsOwn ? [] : internal.flatMap(methodsIn(methodEnvironment())).filter(m => !definedLater(m.nodeId));
 		/* a call with a method among its targets no longer counts as one of the built-in alone, which works with its arguments still */
 		for(const arg of runInside.length === 0 ? [] : args) {
 			const reference = FunctionArgument.getReference(arg);

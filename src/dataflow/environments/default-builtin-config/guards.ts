@@ -217,9 +217,11 @@ export const GuardDefinitions = [
 	fn(base('identical'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, y: Forced.Value, '...': ArgProp.Forced }) }, Primitive),
 	fn(base('all.equal'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ target: Forced.Value, current: Forced.Value, '...': ArgProp.Forced }) }, Primitive),
 	fn(pkg(PkgName.Rlang, 'is_null', 'is_logical', 'is_integer', 'is_double', 'is_complex', 'is_character', 'is_raw', 'is_function', 'is_environment', 'is_list', 'is_string', 'is_bool', 'is_scalar_logical', 'is_scalar_integer', 'is_scalar_double', 'is_scalar_complex', 'is_scalar_character', 'is_scalar_list'),
-		BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure }),
+		BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, ambient: [] }),
+	fn([...base('%||%'), ...pkg(PkgName.Rlang, '%||%')], BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, ambient: [], sig: sig({ x: Forced.Value, y: Forced.Value }) }),
 	fn(pkg(PkgName.Rlang, 'arg_match', 'arg_match0', 'check_required'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Throws }),
-	fn(pkg(PkgName.Rlang, 'env_poke', 'env_bind', 'caller_env', 'current_env'), BuiltInProcName.DefaultReadAllArgs, { libFn: true }),
+	fn(pkg(PkgName.Rlang, 'env_poke', 'env_bind'), BuiltInProcName.DefaultReadAllArgs, { libFn: true }),
+	fn(pkg(PkgName.Rlang, 'caller_env', 'current_env'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, ambient: [] }),
 	fn(pkg(PkgName.Vctrs, 'vec_size'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ x: Forced.Value }) }),
 	fn(pkg(PkgName.Vctrs, 'vec_recycle'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ x: Forced.Value, size: Forced.Value, '...': ArgProp.Forced, 'x_arg': 0, call: 0 }) }),
 	/* what follows the `...` is named in full, as a name not listed is taken for one of the values recycled */

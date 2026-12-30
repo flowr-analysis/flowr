@@ -381,6 +381,17 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['a helper raising at the end of its recursion', 'f <- function(n) if(n == 0) stop("a") else f(n - 1)\nx <- function() {\n  f(2)\n  4\n}\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['a helper raising if it does not return', 'f <- function(a) {\n  if(a) return(1)\n  stop("a")\n}\nx <- function() {\n  f(FALSE)\n  4\n}\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)']
 		],
+		'Expressions, frames, and defaults of rlang': [
+			['a quosure of an argument', 'library(rlang)\nf <- function(x) {\n  q <- enquo(x)\n  eval_tidy(q)\n}\na <- 4\nprint(f(a + 1))'],
+			['a quosure', 'library(rlang)\na <- 4\nq <- quo(a + 1)\na <- 5\nprint(eval_tidy(q))'],
+			['one of several expressions', 'library(rlang)\na <- 4\nq <- exprs(k = a * 2)\nprint(eval_tidy(q$k))'],
+			['a formula', 'library(rlang)\nk <- 2\nfm <- new_formula(NULL, quote(k + 1))\nprint(eval_tidy(f_rhs(fm)))'],
+			['a field written to the caller', 'library(rlang)\nf <- function() {\n  e <- caller_env()\n  e$u <- 7\n}\nu <- 1\nf()\nprint(u)'],
+			['the caller as default', 'library(rlang)\nf <- function(env = caller_env()) get(\'w\', envir = env)\ng <- function() {\n  w <- 3\n  f()\n}\nprint(g())'],
+			['dynamic dots', 'library(rlang)\nk <- 2\nmk <- function(...) {\n  m <- list2(...)\n  e <- new.env()\n  list2env(m, envir = e)\n  e\n}\nz <- mk(f = function(v) v * k)\nk <- 4\nprint(z$f(3))'],
+			['a default writing a variable', 'n <- 0\nz <- NULL %||% {\n  n <- 4\n  7\n}\nprint(n)'],
+			['a default drawing a number', 'set.seed(3)\nx <- NULL %||% runif(1)\nprint(x)']
+		],
 		'Names removed between calls': [
 			['two calls', 'abort <- function(m) 1\nx <- function() {\n  abort("a")\n  4\n}\na <- x()\nrm(abort)\nlibrary(rlang)\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['one call', 'abort <- function(m) 1\nx <- function() {\n  abort("a")\n  4\n}\nrm(abort)\nlibrary(rlang)\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],

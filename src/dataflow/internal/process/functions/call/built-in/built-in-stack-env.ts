@@ -1,3 +1,4 @@
+import { statedFunctions } from '../../../../../environments/query-fn-props';
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import type { DataflowInformation } from '../../../../../info';
 import { processKnownFunctionCall } from '../known-call-handling';
@@ -56,11 +57,16 @@ export function stackEnvKindOf<Info>(node: RNode<Info> | undefined, data: Pick<S
 	const symbol = RSymbol.is(node) ? node.content
 		: RFunctionCall.calledName(node);
 	const kind = symbol !== undefined ? stackEnvKindByName(Identifier.getName(symbol)) : undefined;
-	if(kind === undefined || !Resolve.isBuiltIn(symbol as Identifier, data.environment, RSymbol.is(node) ? ReferenceType.Constant : ReferenceType.Function)) {
+	if(kind === undefined || !(RSymbol.is(node) ? Resolve.isBuiltIn(symbol as Identifier, data.environment, ReferenceType.Constant) : callsStated(symbol as Identifier, data.environment))) {
 		return undefined;
 	}
 	/* `sys.frame(0)` numbers the global frame, `parent.frame(2)` is the caller's caller, which no kind names */
 	return kind !== StackEnvKind.CallerFrame || callerGenerationsOf(node) === 1 ? kind : numbersGlobalFrame(node) ? StackEnvKind.Global : undefined;
+}
+
+/** Whether a call of `name` runs what flowR states about it, a built-in or the export of a package (`rlang::caller_env`). */
+function callsStated(name: Identifier, environment: REnvironmentInformation): boolean {
+	return statedFunctions(name, environment)?.every(d => d.type === ReferenceType.BuiltInFunction) ?? true;
 }
 
 /** Whether `sys.frame` as `node` is handed the frame number 0, the global frame, or no number at all. */
@@ -75,7 +81,7 @@ function numbersGlobalFrame<Info>(node: RNode<Info> | undefined): boolean {
 /** Whether `node` calls a built-in returning an environment of the stack, whichever one it is (`environment(f)`, `sys.frame(n)`). */
 export function returnsStackEnv<Info>(node: RNode<Info> | undefined, data: Pick<StackEnvContext, 'environment'>): boolean {
 	const name = RFunctionCall.calledName(node);
-	return name !== undefined && stackEnvKindByName(Identifier.getName(name)) !== undefined && Resolve.isBuiltIn(name, data.environment, ReferenceType.Function);
+	return name !== undefined && stackEnvKindByName(Identifier.getName(name)) !== undefined && callsStated(name, data.environment);
 }
 
 /** How many calls up `parent.frame(n)`, `sys.frame(-n)`, `sys.frame(sys.nframe() - n)`, or `sys.frame(sys.parent(n))` as `node` looks, with a constant `n`. */

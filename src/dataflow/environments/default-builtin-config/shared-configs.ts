@@ -37,6 +37,9 @@ export const StackEnvBuiltins = {
 	environment:         StackEnvKind.Current,
 	'parent.env':        StackEnvKind.Parent,
 	'parent.frame':      StackEnvKind.CallerFrame,
+	/* those of rlang */
+	'caller_env':        StackEnvKind.CallerFrame,
+	'current_env':       StackEnvKind.Current,
 	/* `sys.frame(-1)` counts back from the current frame */
 	'sys.frame':         StackEnvKind.CallerFrame,
 	'as.environment':    StackEnvKind.Named,

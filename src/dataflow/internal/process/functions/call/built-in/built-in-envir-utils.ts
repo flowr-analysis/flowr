@@ -295,7 +295,7 @@ function bindFormals<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherIn
 }
 
 /** Resolves the argument bound to `formal` (default `'envir'`) to an {@link EnvirArgRouting}. */
-export function resolveEnvirArgOrAmbiguous<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], data: DataflowProcessorInformation<OtherInfo & ParentInformation>, sig: FnSig | undefined, formal = 'envir'): EnvirArgRouting<OtherInfo> {
+export function resolveEnvirArgOrAmbiguous<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], data: DataflowProcessorInformation<OtherInfo & ParentInformation>, sig: FnSig | undefined, formal: BrandedIdentifier = 'envir'): EnvirArgRouting<OtherInfo> {
 	const arg = envirArgOf(args, bindFormals(args, sig), formal);
 	return arg === undefined ? undefined : resolveArgToEnvirOrAmbiguous(arg, data);
 }

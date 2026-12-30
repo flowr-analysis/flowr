@@ -362,7 +362,7 @@ describe('Custom Environment Slicing', { concurrent: false }, withShell(shell =>
 		dropsReplacedWithAndWithoutCallees('local(expr, envir=parameter) inside a function keeps f and its call site, not the write it replaces', ['dynamic-environment-resolution', 'local-envir-argument'],
 			paramEnvProgram('x', 'local(x <- 42, envir = en)'), ['6@print']);
 
-		keepsAllWithAndWithoutCallees('list2env(envir=parameter) inside a function keeps f and its call site', ['dynamic-environment-resolution', 'local-envir-argument'],
+		dropsReplacedWithAndWithoutCallees('list2env(envir=parameter) inside a function keeps f and its call site, not the write it replaces', ['dynamic-environment-resolution', 'local-envir-argument'],
 			paramEnvProgram('x', 'list2env(list(x = 42), envir = en)'), ['6@print']);
 
 		keepsAllWithAndWithoutCallees('within(data=parameter, ...) inside a function keeps f and its call site', ['dynamic-environment-resolution', 'environment-with', 'local-envir-argument'],

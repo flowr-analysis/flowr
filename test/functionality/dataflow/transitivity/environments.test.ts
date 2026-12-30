@@ -83,6 +83,8 @@ describe('Transitivity through environments and super assignments, checked again
 			{ name: 'a package function writing into an environment handed to a function of the program', code: 'e <- new.env()\nf <- function(x) rlang::env_poke(x, "k", 3)\nf(e)\nprint(e$k)' },
 			{ name: 'a package function writing into an environment handed through two functions', code: 'e <- new.env()\nf <- function(x) rlang::env_poke(x, "k", 3)\ng <- function(y) f(y)\ng(e)\nprint(e$k)' },
 			{ name: 'a package function writing into another environment handed to a function', code: 'e <- new.env()\nd <- new.env()\nf <- function(x) rlang::env_poke(x, "k", 3)\nf(d)\nprint(e$k)', dropped: 'f(d)' },
+			{ name: 'names bound in another environment handed to a function', code: 'e <- new.env()\nd <- new.env()\nf <- function(x) rlang::env_bind(x, k = 3, j = 4)\nf(d)\nprint(e$k)', dropped: 'f(d)' },
+			{ name: 'a function bound in an environment handed to a function', code: 'e <- new.env()\nw <- 1\nf <- function(x) list2env(list(k = function() w <<- 2), x)\nf(e)\ne$k()\nprint(w)' },
 			{ name: 'a package function writing into an environment another package function made', code: 'e <- rlang::child_env(globalenv())\nrlang::env_poke(e, "k", 3)\nprint(e$k)' },
 			{ name: 'a package function writing into an R6 object', code: 'library(R6)\nC <- R6Class("C", public = list(n = 0))\no <- C$new()\nrlang::env_poke(o, "n", 9)\nprint(o$n)', sigdb: true },
 			{ name: 'a data.table sorted in place', code: 'library(data.table)\ndt <- data.table(a = c(2, 1))\nsetorder(dt, a)\nprint(dt$a)', sigdb: true },

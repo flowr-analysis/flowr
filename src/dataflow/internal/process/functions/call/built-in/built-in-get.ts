@@ -65,7 +65,7 @@ export function synthesizedTargetId(rootId: NodeId, i: number): NodeId {
 }
 
 /** The argument stating the name the lookup `vertex` is for, also in `get(envir = e, x = n)`. */
-function lookedUpName(vertex: DataflowGraphVertexFunctionCall): Exclude<FunctionArgument, typeof EmptyArgument> | undefined {
+export function lookedUpName(vertex: DataflowGraphVertexFunctionCall): Exclude<FunctionArgument, typeof EmptyArgument> | undefined {
 	return vertex.args.filter(a => a !== EmptyArgument).find(a => a.name === undefined || a.name === 'x' || a.name === 'FUN');
 }
 

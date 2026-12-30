@@ -5,7 +5,7 @@ import type { BuiltInFnInfo } from '../../../../../environments/built-in-props';
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RFunctionCall, type RNamedFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
@@ -34,17 +34,21 @@ import { callerGenerationsOf, stackEnvKindOf } from './built-in-stack-env';
 import { environmentInField, rootOfField, EnvironmentProducers, holdsValueOf, rebindAliases, rebindHolders, seenFrom } from './built-in-envir-utils';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
-import { noteOwnMethod } from './built-in-expression-list';
+import { cannotBeFunction, noteOwnMethod } from './built-in-expression-list';
+import type { ExtendedAssignmentConfiguration } from './built-in-assignment';
 import { DefaultMap, getOrSet, memoize } from '../../../../../../util/collections/defaultmap';
 import { type AnswersByVertex, DerivedAnswers } from '../../../../../graph/graph-view';
 import { resolveListToEnvState } from './built-in-list';
 import { closure } from '../../../../../../util/fixpoint';
 import { limits } from '../../../../../limits';
+import { AssignmentKind } from '../../../../../environments/default-builtin-config/base-operators';
 
 const OpOfProcessor: Partial<Record<BuiltInProcName, EnvOpKind>> = {
-	[BuiltInProcName.Assignment]: EnvOpKind.Define,
-	[BuiltInProcName.Get]:        EnvOpKind.Read,
-	[BuiltInProcName.Rm]:         EnvOpKind.Remove
+	[BuiltInProcName.Assignment]:     EnvOpKind.Define,
+	[BuiltInProcName.AssignmentLike]: EnvOpKind.Define,
+	[BuiltInProcName.ListToEnv]:      EnvOpKind.Define,
+	[BuiltInProcName.Get]:            EnvOpKind.Read,
+	[BuiltInProcName.Rm]:             EnvOpKind.Remove
 };
 
 /** The formal of `rm` naming what it removes by value, its `...` names them unevaluated. */
@@ -56,7 +60,20 @@ export function deferredEnvOps<OtherInfo>(roots: Iterable<NodeId>, graph: Datafl
 	return ops.length > 0 ? ops : undefined;
 }
 
-function envOpsOf<OtherInfo>(id: NodeId, graph: DataflowGraph, { environment, completeAst: { idMap } }: DataflowProcessorInformation<OtherInfo & ParentInformation>): readonly DeferredEnvOp[] | DeferredEnvOp | undefined {
+/** What the configurations of the calls working on an environment state in common. */
+interface EnvOpConfiguration extends BuiltInFnInfo, Partial<ExtendedAssignmentConfiguration> {
+	readonly returnsValue?: boolean
+}
+
+/** The names `list2env(list(a = 1), envir)` and `env_bind(envir, a = 1)` bind, none if they are not all written down or one of their values is not `plain`. */
+function namesListed(node: RNamedFunctionCall<ParentInformation>, bound: ReturnType<typeof FunctionSemantics.call.match.toNames<ParentInformation>>, envir: RNode<ParentInformation>, plain: (value: RNode<ParentInformation>) => boolean): BrandedIdentifier[] {
+	const list = RArgument.valueOf(bound.get('x'));
+	const elements = bound.has('x') ? RFunctionCall.isNamed(list, 'list') ? list.arguments : [] : node.arguments.filter(a => RArgument.valueOf(a) !== envir);
+	const names = elements.map(e => RArgument.isEmpty(e) || e.value === undefined || !plain(e.value) ? undefined : e.name?.content).filter(isNotUndefined);
+	return names.length === elements.length ? names : [];
+}
+
+function envOpsOf<OtherInfo>(id: NodeId, graph: DataflowGraph, { environment, ctx, completeAst: { idMap } }: DataflowProcessorInformation<OtherInfo & ParentInformation>): readonly DeferredEnvOp[] | DeferredEnvOp | undefined {
 	const vertex = graph.getVertex(id);
 	const node = idMap.get(id);
 	if(DfgVertex.hasOrigin(vertex, BuiltInProcName.TableAssignment)) {
@@ -83,14 +100,19 @@ function envOpsOf<OtherInfo>(id: NodeId, graph: DataflowGraph, { environment, co
 		return evaluatedOps(node, builtIn.processorName === BuiltInProcName.Local ? builtIn.config : undefined, graph, idMap, environment);
 	}
 	const kind = builtIn?.processorName === undefined ? undefined : OpOfProcessor[builtIn.processorName];
-	const config: (BuiltInFnInfo & { readonly targetVariable?: boolean, readonly returnsValue?: boolean }) | undefined = builtIn?.config;
-	if(kind === undefined || config?.sig === undefined || (kind === EnvOpKind.Define && config.targetVariable !== true)) {
+	const config: EnvOpConfiguration | undefined = builtIn?.config;
+	const listed = builtIn?.processorName === BuiltInProcName.ListToEnv;
+	if(kind === undefined || config?.sig === undefined || (kind === EnvOpKind.Define && !listed && (config.targetVariable !== true || config.registers || config.callsSource || config.quoteSource))) {
 		return undefined;
 	}
 	const formals = config.sig.map(([name]) => name);
 	const bound = FunctionSemantics.call.match.toNames(node.arguments, formals);
-	const named = RArgument.valueOf(bound.get(kind === EnvOpKind.Remove ? RemovedByValue : formals[0]));
-	const envir = RArgument.valueOf(bound.get('envir'));
+	const named = RArgument.valueOf(bound.get(kind === EnvOpKind.Remove ? RemovedByValue : config.target?.name ?? formals[0]));
+	const envir = RArgument.valueOf(bound.get(config.environmentArg ?? 'envir'));
+	if(listed) {
+		const names = envir !== undefined && isOfCaller(envir, environment, graph, idMap) ? namesListed(node, bound, envir, value => cannotBeFunction(value, environment, graph, ctx)) : [];
+		return names.length === 0 || envir === undefined ? undefined : { id, kind, names: [], literals: names, envir: envir.info.id, returns: false };
+	}
 	/* `rm` takes the names in its `...` as written */
 	const literals = kind === EnvOpKind.Remove ? node.arguments.flatMap(a => RArgument.isEmpty(a) || (a.name !== undefined && formals.includes(a.name.content)) ? [] : [symbolOrStringName(a.value)]) : [];
 	const computed = named !== undefined && !RString.is(named);
@@ -105,7 +127,7 @@ function envOpsOf<OtherInfo>(id: NodeId, graph: DataflowGraph, { environment, co
 		names:    named === undefined ? [] : [named.info.id],
 		literals: literals as BrandedIdentifier[],
 		envir:    envir.info.id,
-		value:    kind === EnvOpKind.Define ? RArgument.valueOf(bound.get(formals[1]))?.info.id : undefined,
+		value:    kind === EnvOpKind.Define ? RArgument.valueOf(bound.get(config.source?.name ?? formals[1]))?.info.id : undefined,
 		returns:  config.returnsValue !== false
 	};
 }
@@ -146,8 +168,9 @@ function evaluatedOps(node: RFunctionCall<ParentInformation>, local: LocalFuncti
 /** `env$x <- value` or `env[["x"]] <- value` (`environment(f)$x <- value` alike) in a body where `env` (`f`) is a parameter: the call decides whether it writes into an environment the caller holds or into a copy of a list, see {@link EnvOpKind.Replace}. */
 function replacementOf(id: NodeId, node: RNode<ParentInformation> | undefined, graph: DataflowGraph, idMap: AstIdMap, environment: REnvironmentInformation): DeferredEnvOp | undefined {
 	const access: RAccess<ParentInformation> | undefined = RAccess.is(node) ? node : undefined;
-	const assignment = access && RNode.directParent(access, idMap);
-	const value = RBinaryOp.is(assignment) && assignment.lhs === access && ReplacedBy.has(assignment.operator) ? (assignment as RBinaryOp<ParentInformation>).rhs : undefined;
+	const assigned = RBinaryOp.assignment(access && RNode.directParent(access, idMap));
+	/* `<<-` replaces beyond the frame of the body */
+	const value = assigned?.target === access && assigned?.kind === AssignmentKind.Local ? assigned.value : undefined;
 	const root = rootOf(access?.accessed);
 	/* the environment is a variable, an element of one (`l$env$n <- v`), or the frame of the closure one holds (`environment(f)$n <- v`) */
 	const target = value !== undefined && (root !== undefined || frameOf(access?.accessed) !== undefined) ? access : undefined;
@@ -177,8 +200,6 @@ function callerAccessOf(id: NodeId, node: RNode<ParentInformation> | undefined, 
 	return ofCaller ? { id, kind: EnvOpKind.Read, ...namesOfField(access, field), envir: access.accessed.info.id, returns: true } : undefined;
 }
 
-/** the assignments a replacement rebinds its target in the frame of the body with */
-const ReplacedBy: ReadonlySet<BrandedIdentifier> = new Set(['<-', '=']);
 /** the accesses naming a single variable of an environment */
 const FieldAccess: ReadonlySet<BrandedIdentifier> = new Set(['$', '[[']);
 
@@ -629,10 +650,10 @@ function applyOp(op: DeferredEnvOp, value: NodeId | undefined, names: readonly B
 /** Whether the call `call` of `fn` replayed the replacement or assignment `write` of its body (see {@link EnvOpKind.Replace} and {@link EnvOpKind.Define}) into the environment it hands over, so what it writes is known there. */
 export function replayedAt(write: NodeId, fn: DataflowGraphVertexFunctionDefinition, call: NodeId, graph: DataflowGraph): boolean {
 	const op = fn.envOps?.find(o => o.id === write && (o.kind === EnvOpKind.Replace || o.kind === EnvOpKind.Define));
-	if(op?.value === undefined || graph.idMap === undefined) {
+	if(op === undefined || graph.idMap === undefined) {
 		return false;
 	}
-	const value = valueAt(op.value, { fn, via: call, direct: true, graph, idMap: graph.idMap });
+	const value = op.value === undefined ? op.id : valueAt(op.value, { fn, via: call, direct: true, graph, idMap: graph.idMap });
 	return Dataflow.hasEdge(graph, value, call, EdgeType.SideEffectOnCall);
 }
 

@@ -37,7 +37,7 @@ import { EdgeType } from '../../../../../graph/edge';
 import { RRole, RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { ControlFlow } from '../../../../control-flow';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
-import type { DataflowGraph } from '../../../../../graph/graph';
+import { type DataflowGraph, FunctionArgument } from '../../../../../graph/graph';
 import { envirOf, resolveDefsToEnvirResolution, closureFrameResolution, type EnvirResolution, globalFrameResolution, EnvironmentProducers, EnvirPositionFormals, findReturnsEnvState, suppliesArg, resolveConstantString, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, resolveSymbolToEnvir, rebindAliases, rebindHolders, routeWrittenToEnvir, fieldEnvirResolution, listInField, frameOfField, identifyElement, identifyElements, identifyHeld } from './built-in-envir-utils';
 import { markAsOnlyBuiltIn } from '../named-call-handling';
 import { BuiltInProcessorMapper } from '../../../../../environments/built-in';
@@ -171,6 +171,11 @@ function tryReplacement<OtherInfo>(
 	return { ...info, in: [{ nodeId: functionName.info.id, name: functionName.content, cds: data.cds, type: ReferenceType.Function }, ...info.in] };
 }
 
+/** The place of `formal` with the target and source first. */
+function slotOf(formal: BrandedIdentifier, { target, source }: ExtendedAssignmentConfiguration): number {
+	return formal === target.name ? 0 : formal === source.name ? 1 : 2;
+}
+
 /** In contrast to `processAssignment`, this function allows more flexible handling of assignment-like functions. */
 export function processAssignmentLike<OtherInfo>(
 	name: RSymbol<OtherInfo & ParentInformation>,
@@ -190,7 +195,8 @@ export function processAssignmentLike<OtherInfo>(
 			argsWithNames.set(name, arg);
 		}
 	}
-	const argOf = ({ idx, name }: ArgumentSlot) => argsWithNames.get(name) ?? (idx === undefined ? undefined : argsWithoutNames[idx]);
+	const bound = config.sig && FunctionSemantics.call.match.toNames(args, config.sig.map(([formal]) => formal));
+	const argOf = ({ idx, name }: ArgumentSlot) => bound !== undefined ? bound.get(name) : argsWithNames.get(name) ?? (idx === undefined ? undefined : argsWithoutNames[idx]);
 	const source = argOf(config.source);
 	const target = argOf(config.target);
 	const classArg = config.targetClass === undefined ? undefined : argOf(config.targetClass);
@@ -202,12 +208,20 @@ export function processAssignmentLike<OtherInfo>(
 		bindsUnknownNames(info.graph, info.environment, rootId);
 		return info;
 	}
-	return assignOrdered<OtherInfo>(name, normalizedArgs, rootId, data, {
+	const assigned = assignOrdered<OtherInfo>(name, normalizedArgs, rootId, data, {
 		...config,
+		/* the arguments are in this order now */
+		sig:             config.sig?.toSorted(([a], [b]) => slotOf(a, config) - slotOf(b, config)),
 		mayHaveMoreArgs: true,
 		targetSuffix:    cls === undefined ? config.targetSuffix : `.${cls}`,
 		superAssignment: config.superAssignment || (config.registers && data.environment.level > 0)
 	});
+	const vertex = assigned.graph.getVertex(rootId);
+	if(DfgVertex.isFunctionCall(vertex)) {
+		/* the signature of the call tells its arguments as they are written */
+		vertex.args = vertex.args.toSorted((a, b) => NodeId.compare(FunctionArgument.getReference(a) ?? rootId, FunctionArgument.getReference(b) ?? rootId));
+	}
+	return assigned;
 }
 
 /** Within a data-masking call `a := b` is rlang's name-value pair, not data.table's assignment. */

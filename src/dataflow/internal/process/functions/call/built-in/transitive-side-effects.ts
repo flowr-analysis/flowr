@@ -34,7 +34,7 @@ import { Dataflow } from '../../../../../graph/df-helper';
 import { type AmbientFamily, AmbientStateName, GraphicsDevices, OutputSinks } from '../../../../../environments/ambient-state-name';
 import { AmbientAccess, AmbientAccessKind } from '../../../../../graph/ambient-access';
 import { BuiltInIndex, callFnProps, fnSignature, packageOfFunction, queryFnProps } from '../../../../../environments/query-fn-props';
-import { ArgProp, type BuiltInFnInfo, FnSig, SemanticCallTag } from '../../../../../environments/built-in-props';
+import { ArgProp, type BuiltInFnInfo, CallProp, FnSig, SemanticCallTag } from '../../../../../environments/built-in-props';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { Ternary } from '../../../../../../util/logic';
 import { type DataflowInformation, ControlDependency, ExitPointType, happensInEveryBranch } from '../../../../../info';
@@ -48,10 +48,11 @@ import { RIfThenElse } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RRole } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
-import { EmptyArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { linkCallToFunctions, linkCallToDefinitions, memoizeByEdges } from '../../../../linker';
 import { functionsHeldBy, type NameIndex } from '../deferred';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
+import { bindsOutside } from '../../../../../fn/frame-reflection';
 import { RValue } from '../../../../../eval/values/r-value';
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RParameter } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
@@ -91,24 +92,49 @@ function stateAccessOfFunctions(graph: DataflowGraph): ReadonlyMap<NodeId, Ambie
 	return foldCallGraph(graph, AmbientAccess.monoid, (_, { subflow }) => Monoid.fold(AmbientAccess.monoid, [...subflow.graph].map(id => graph.ambientAccessOf(id) ?? AmbientAccess.empty)));
 }
 
+/** Whether the definition may bind the name outside of the frame it is written in: `y <<- 1`, `assign("y", 1, envir = e)`. */
+function mayBindElsewhere(id: NodeId, graph: DataflowGraph, ctx: FlowrAnalyzerContext): boolean {
+	return DfgVertex.isVariableDefinition(graph.getVertex(id)) && Dataflow.targetsOf(graph, id, EdgeType.DefinedBy).some(by => {
+		const call = graph.getVertex(by);
+		const info = DfgVertex.isFunctionCall(call) ? ctx.env.builtInFunctionOf(call.name)?.config : undefined;
+		return DfgVertex.isFunctionCall(call) && ((info?.props ?? 0) & CallProp.Scope) !== 0 && bindsOutside(call, info, graph);
+	});
+}
+
+/** The writes each function and those it calls make outside of their own frame, by name, also those they overwrite before they return (`y <<- 1; force(x); y <<- 2`). */
+function writesElsewhereOf(graph: DataflowGraph, idMap: AstIdMap, ctx: FlowrAnalyzerContext): (fn: NodeId, name: BrandedIdentifier) => readonly NodeId[] {
+	let summary: ReturnType<typeof computeCallGraphSummaries<NodeId>> | undefined;
+	const byName = memoize((fn: NodeId): ReadonlyMap<BrandedIdentifier | undefined, readonly NodeId[]> => {
+		summary ??= computeCallGraphSummaries(graph, (_, { subflow }) => subflow.graph.values().filter(id => mayBindElsewhere(id, graph, ctx)));
+		return Map.groupBy(summary.get(fn) ?? [], id => NodeId.recoverBareName(id, idMap));
+	});
+	return (fn, name) => byName(fn).get(name) ?? [];
+}
+
 /** A promise reads the state at the point it is forced, which is wherever the callee first needs it: after the call wrote what the promise reads (`g <- function(b) { x <<- 1; b }; g(x)`), after another argument did (`f(n, n <- 4)`), or, once a closure captured its parameter, after the call returned (`mk <- function(a) function() a`). */
 export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx: FlowrAnalyzerContext): void {
 	const idMap = graph.idMap;
 	if(idMap === undefined) {
 		return;
 	}
-	const nameOf = (id: NodeId) => {
-		const node = idMap.get(id);
-		return RSymbol.is(node) ? Identifier.getName(node.content) : undefined;
-	};
+	const nameOf = (id: NodeId) => NodeId.recoverBareName(id, idMap);
+	/* a write may name its target with a string (`assign("y", 5)`), a call changing other state binds no variable (`par(mar = m)`) */
+	const boundBy = (id: NodeId) => DfgVertex.isVariableDefinition(graph.getVertex(id)) ? nameOf(id) : undefined;
 	let outlives: ((parameter: NodeId) => boolean) | undefined;
 	const definedAfter = definitionsAfter(graph, idMap);
 	const methods = methodsByGeneric(graph);
 	/* a function or method of it defined after the call changes what the same code evaluates to from then on */
-	const methodsAfter = (call: NodeId, name: BrandedIdentifier) => [name].concat(methods.get(name) ?? []).flatMap(n => definedAfter(call, n));
+	const runBy = (name: BrandedIdentifier) => [name].concat(methods.get(name) ?? []);
 	let forcing: ((holder: NodeId, inner: NodeId) => Ternary) | undefined;
+	const outlivesCall = (parameter: NodeId) => {
+		/* resolving the condition of each branch to a constant would cost a value resolution per branch */
+		forcing ??= FunctionSemantics.promiseForcing(graph, { ctx, constantBranches: false });
+		outlives ??= promiseOutlivesCall(graph, idMap, forcing);
+		return outlives(parameter);
+	};
 	const keepForced = keepForcedBefore(graph, idMap);
 	const callsOfPromise = callsOfPromises(graph);
+	const writesElsewhere = writesElsewhereOf(graph, idMap, ctx);
 	let order: PromiseOrder | undefined;
 	const held: NameIndex['held'] = new Map();
 	let functions: ReadonlyMap<NodeId, AmbientAccess> | undefined;
@@ -126,6 +152,8 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 		if(kept === false) {
 			continue;
 		}
+		/* the function `do.call` or `sapply` is handed stands for its call */
+		const isHandedOver = !RFunctionCall.is(idMap.get(id)) && !RBinaryOp.is(idMap.get(id));
 		const args = vertex.args.filter(FunctionArgument.isNotEmpty).map(a => ({ ids: writtenInArgument(a.nodeId, id, graph, idMap), at: a.nodeId }));
 		/* the writes by their name and the argument they are in, if any */
 		const writes = new DefaultMap<BrandedIdentifier, Map<ReadonlySet<NodeId> | undefined, NodeId[]>>(() => new Map());
@@ -135,11 +163,11 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 			}
 		}
 		for(const def of Dataflow.sourcesOf(graph, id, EdgeType.SideEffectOnCall)) {
-			write(NodeId.isBuiltIn(def) ? undefined : nameOf(def), def);
+			write(boundBy(def), def);
 		}
 		for(const { ids } of args) {
 			for(const node of ids) {
-				write(DfgVertex.isVariableDefinition(graph.getVertex(node)) ? nameOf(node) : undefined, node, ids);
+				write(boundBy(node), node, ids);
 			}
 		}
 		const closures = kept === undefined ? Dataflow.calleeIdsOf(graph, id).filter(t => !NodeId.isBuiltIn(t)) : [];
@@ -147,18 +175,20 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 			linkAmbientReadsToWrites(graph, ids, () => changedBy(closures));
 		}
 		const laterDefinitionsOf = memoize((name: BrandedIdentifier) => definedAfter(id, name));
+		/* what a closure writes under a name and overwrites again, as it may force the promise in between */
+		const overwritten = memoize((name: BrandedIdentifier) => {
+			const last = writes.get(name).get(undefined) ?? [];
+			return last.length === 0 ? [] : closures.flatMap(fn => writesElsewhere(fn, name)).filter(w => !last.includes(w));
+		});
 		/* what the call and the code after it write under a name, the same list for every read of it */
-		const changesOf = memoize((name: BrandedIdentifier) => (writes.get(name).get(undefined) ?? []).concat(laterDefinitionsOf(name)));
+		const changesOf = memoize((name: BrandedIdentifier) => (writes.get(name).get(undefined) ?? []).concat(overwritten(name), laterDefinitionsOf(name)));
 		for(const { ids, at } of args) {
 			/* a promise the package function surely forces sees nothing defined after the call */
 			const forcedInCall = kept?.has(at) === false;
 			/* whether the promise may be forced after the call, asked only once a read has a later definition to see */
 			let late: boolean | undefined;
 			const outlived = () => {
-				/* resolving the condition of each branch to a constant would cost a value resolution per branch */
-				forcing ??= FunctionSemantics.promiseForcing(graph, { ctx, constantBranches: false });
-				outlives ??= promiseOutlivesCall(graph, idMap, forcing);
-				late ??= kept === undefined ? Dataflow.targetsOf(graph, at, EdgeType.DefinesOnCall).some(outlives) && forcing(id, at) !== Ternary.Always : kept.has(at);
+				late ??= kept === undefined ? Dataflow.targetsOf(graph, at, EdgeType.DefinesOnCall).some(outlivesCall) && forcing?.(id, at) !== Ternary.Always : kept.has(at);
 				return late;
 			};
 			let bound: readonly NodeId[] | undefined;
@@ -167,7 +197,19 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 			const parameters = () => bound ??= Dataflow.targetsOf(graph, at, EdgeType.DefinesOnCall);
 			for(const node of ids) {
 				const inner = graph.getVertex(node);
-				const newMethods = !forcedInCall && DfgVertex.isFunctionCall(inner) ? methodsAfter(id, Identifier.getName(inner.name)) : [];
+				const called = DfgVertex.isFunctionCall(inner) ? runBy(Identifier.getName(inner.name)) : [];
+				/* the call may replace the function before it forces the promise calling it (`f <- function(x) { g <<- h; x }; f(g())`) */
+				const replaced = called.flatMap(n => writes.get(n).entries().filter(([within]) => within !== ids).flatMap(([, defs]) => defs).toArray().concat(overwritten(n)));
+				if(replaced.length > 0) {
+					for(const def of replaced) {
+						graph.addEdge(node, def, EdgeType.Reads);
+					}
+					linkCallToFunctions(graph, node, functionsHeldBy(replaced, graph, held), idMap);
+					for(const n of called) {
+						read.add(n);
+					}
+				}
+				const newMethods = forcedInCall ? [] : called.flatMap(n => definedAfter(id, n));
 				if(newMethods.length > 0) {
 					if(outlived()) {
 						for(const method of newMethods) {
@@ -189,6 +231,9 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 						graph.addEdge(node, def, EdgeType.Reads);
 					}
 				}
+				for(const def of overwritten(name)) {
+					graph.addEdge(node, def, EdgeType.Reads);
+				}
 				const after = forcedInCall ? [] : laterDefinitionsOf(name);
 				if(after.length > 0 && outlived()) {
 					for(const def of after) {
@@ -200,7 +245,10 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 					}
 				}
 				read.add(name);
-				(order ??= new PromiseOrder(graph, idMap)).settle(id, at, node, name);
+				/* `do.call(f, list(y))` evaluates what it hands on before */
+				if(!isHandedOver) {
+					(order ??= new PromiseOrder(graph, idMap)).settle(id, at, node, name);
+				}
 			}
 			const changes = kept === undefined ? read.values().flatMap(changesOf).toArray() : [];
 			if(changes.length > 0) {
@@ -221,11 +269,20 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 				const name = DfgVertex.isUse(graph.getVertex(read)) ? nameOf(read) : undefined;
 				if(name !== undefined) {
 					/* the body may call a function writing it before it forces the default, unless the function binds the name itself */
-					const own = Dataflow.targetsOf(graph, read, EdgeType.Reads).some(t => RNode.strictlyEnclosingFunction(t, idMap) === fn);
-					for(const write of own ? [] : writtenBy(fn).filter(w => nameOf(w) === name)) {
+					const own = Dataflow.targetsOf(graph, read, EdgeType.Reads).some(t => DfgVertex.isVariableDefinition(graph.getVertex(t)) && RNode.strictlyEnclosingFunction(t, idMap) === fn && !mayBindElsewhere(t, graph, ctx));
+					const last = own ? [] : writtenBy(fn).filter(w => boundBy(w) === name);
+					const changes = last.length === 0 ? last : last.concat(writesElsewhere(fn, name));
+					for(const write of changes) {
 						graph.addEdge(read, write, EdgeType.Reads);
 					}
 					(order ??= new PromiseOrder(graph, idMap)).settleDefault(fn, parameter.name.info.id, read, name);
+					/* a closure keeping the parameter may force the default after the call (`function(z = y) function() z`) */
+					const later = own ? [] : Dataflow.sourcesOf(graph, fn, EdgeType.Calls).flatMap(c => definedAfter(c, name));
+					const after = later.length > 0 && outlivesCall(parameter.name.info.id) ? later : [];
+					for(const def of after) {
+						graph.addEdge(read, def, EdgeType.Reads);
+					}
+					keepForced([parameter.name.info.id], changes.concat(after));
 				}
 			}
 		}

@@ -385,7 +385,7 @@ export const BaseDefinitions = [
 	...([['package', base('find.package')], ['pkg', utils('packageVersion', 'packageDescription')], [undefined, utils('installed.packages')]] as const).map(([param, ids]) => fn(ids, BuiltInProcName.Default,
 		{ ambient: [ReadsInstalled(param), Ambient.libPaths.reads], props: CallProp.Ambient, tags: [SemanticCallTag.ChecksPackage], sig: sig({ '...': ArgProp.Forced }) })),
 	fn(base('assign'), BuiltInProcName.Assignment,
-		{ targetVariable: true, mayHaveMoreArgs: true, environmentArg: 'envir', props: CallProp.Scope | CallProp.Invisible, sig: sig({ x: ArgProp.Value, value: ArgProp.Value, pos: ArgProp.Flag, envir: ArgProp.Written, inherits: ArgProp.Flag }) },
+		{ targetVariable: true, mayHaveMoreArgs: true, environmentArg: 'envir', props: CallProp.Scope | CallProp.Invisible, sig: sig({ x: ArgProp.Value, value: ArgProp.Value, pos: ArgProp.Flag | ArgProp.Written, envir: ArgProp.Written, inherits: ArgProp.Flag }) },
 		Primitive),
 	fn(base('makeActiveBinding'), BuiltInProcName.Assignment,
 		{ targetVariable: true, mayHaveMoreArgs: true, callsSource: true, environmentArg: 'env', props: CallProp.Scope | CallProp.Invisible, sig: sig({ sym: ArgProp.Value, fun: ArgProp.Callee, env: ArgProp.Written }) },

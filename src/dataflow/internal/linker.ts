@@ -37,6 +37,7 @@ import { RAccess } from '../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RNumber } from '../../r-bridge/lang-4.x/ast/model/nodes/r-number';
 import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { UnnamedFunctionCallPrefix } from './process/functions/call/unnamed-call-handling';
+import { lookedUpName } from './process/functions/call/built-in/built-in-get';
 import { EnvironmentProducers, readEnvironmentContents } from './process/functions/call/built-in/built-in-envir-utils';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { Resolve } from '../environments/resolve-helper';
@@ -584,7 +585,7 @@ function environmentUseOf(holder: NodeId, graph: DataflowGraph, idMap: AstIdMap)
 	const argument = idMap.get(idMap.get(holder)?.info.parent ?? -1);
 	const call = graph.getVertex(RArgument.is(argument) ? argument.info.parent ?? -1 : -1);
 	return !DfgVertex.isFunctionCall(call) || DfgVertex.hasAnyOrigin(call, OnlyPassesOn) || !Dataflow.calleeIdsOf(graph, call.id).every(NodeId.isBuiltIn) ? undefined
-		: { id: call.id, holder, reads: true, writes: DfgVertex.hasAnyOrigin(call, WritesHandedEnvironment), fields };
+		: { id: call.id, holder, reads: true, writes: DfgVertex.hasAnyOrigin(call, WritesHandedEnvironment), fields: DfgVertex.hasOrigin(call, BuiltInProcName.Get) ? [accessedFieldName(RArgument.valueOf(idMap.get(lookedUpName(call)?.nodeId ?? -1)), false)] : fields };
 }
 
 /** what may hand on what it is handed, as flowR does not follow it (`structure(l, class = "k")`) */
@@ -694,6 +695,11 @@ export function linkUsesOfHeldEnvironments(graph: DataflowGraph): void {
 	}
 	const isList = (id: NodeId) => DfgVertex.holdsArguments(graph.getVertex(id));
 	const isHandedOn = (id: NodeId) => isList(id) || DfgVertex.hasAnyOrigin(graph.getVertex(id), HandsOnUnseen);
+	/* a function of the program returns what it is handed (`id(e)`) */
+	const isHandedBack = (id: NodeId, holders: ReadonlySet<NodeId>) => {
+		const call = graph.getVertex(id);
+		return DfgVertex.isFunctionCall(call) && call.args.some(a => FunctionArgument.isNotEmpty(a) && holders.has(a.nodeId)) && !Dataflow.calleeIdsOf(graph, id).every(NodeId.isBuiltIn);
+	};
 	const storesHeld = (holders: ReadonlySet<NodeId>) => holders.values().some(h => storedBy(h, idMap).some(v => holders.has(v)));
 	const origins = originsOfHeld(graph);
 	/* environments kept in the same places share most of their holders */
@@ -738,7 +744,7 @@ export function linkUsesOfHeldEnvironments(graph: DataflowGraph): void {
 	const grouped = new Set<NodeId>();
 	const seenWrites = new Set<NodeId>();
 	for(const [producer, { holders }] of held) {
-		if(grouped.has(producer) || (!holders.values().some(isHandedOn) && !storesHeld(holders))) {
+		if(grouped.has(producer) || (!holders.values().some(h => isHandedOn(h) || isHandedBack(h, holders)) && !storesHeld(holders))) {
 			continue;
 		}
 		/* environments sharing a write share their uses, so each group is looked at once and each use counts once */
@@ -1961,7 +1967,7 @@ function fieldAssignmentOf(readId: NodeId, idMap: AstIdMap): NodeId | undefined 
 		assign = RNode.directParent(assign, idMap);
 	}
 	/* the replacement call `$<-` carries the id of the access it writes through */
-	return RBinaryOp.is(assign) && assign.lhs.info.id === target.info.id && /^(<<?-|=)$/.test(assign.operator) ? access.info.id : undefined;
+	return RBinaryOp.assignment(assign)?.target.info.id === target.info.id ? access.info.id : undefined;
 }
 
 function accessOf(readId: NodeId, idMap: AstIdMap): RAccess<ParentInformation> | undefined {

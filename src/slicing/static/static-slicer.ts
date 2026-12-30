@@ -442,7 +442,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			if(enclosingOf(target) === enclosing) {
 				/* what outlives the call (`n <<- n + k`) and is read by the function reaches its later calls */
 				if(enclosing !== undefined && !openedBodies.has(enclosing) && DfEdge.includesType(edge, EdgeType.Reads) && !DfgVertex.isVariableDefinition(graph.getVertex(target))
-					&& info.graph.outgoingEdges(id)?.values().some(e => DfEdge.includesType(e, EdgeType.SideEffectOnCall))) {
+					&& info.graph.edgesFrom(id).values().some(e => DfEdge.includesType(e, EdgeType.SideEffectOnCall))) {
 					openBodiesFor(target);
 				}
 			} else if(enclosing !== undefined && DfEdge.includesType(edge, EdgeType.Returns) && withhold(enclosing, target)) {
@@ -548,18 +548,12 @@ function outsideSeedRun(ids: readonly NodeId[], idMap: AstIdMap, direction: Slic
 		const bound = bounds.get(at[0]) ?? at[1];
 		bounds.set(at[0], backward ? Math.max(bound, at[1]) : Math.min(bound, at[1]));
 	}
-	const known = new Map<NodeId, boolean>();
-	return id => {
-		let misses = known.get(id);
-		if(misses === undefined) {
-			const at = topLevelStatement(id, idMap);
-			const bound = at === undefined ? undefined : bounds.get(at[0]);
-			misses = at !== undefined && bound !== undefined && (backward ? at[1] > bound
-				: at[1] < bound && DfgVertex.isFunctionCall(graph.getVertex(id)) && RNode.findEnclosing(id, idMap, RFunctionDefinition.is) === undefined);
-			known.set(id, misses);
-		}
-		return misses;
-	};
+	return memoize(id => {
+		const at = topLevelStatement(id, idMap);
+		const bound = at === undefined ? undefined : bounds.get(at[0]);
+		return at !== undefined && bound !== undefined && (backward ? at[1] > bound
+			: at[1] < bound && DfgVertex.isFunctionCall(graph.getVertex(id)) && RNode.findEnclosing(id, idMap, RFunctionDefinition.is) === undefined);
+	});
 }
 
 const PrintedOutput: ReadonlySet<AmbientStateName> = new Set([AmbientStateName.sinkOutput]);

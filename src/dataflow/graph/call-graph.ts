@@ -91,7 +91,7 @@ export function fallbackUntargetedCall(vtx: Pick<DataflowGraphVertexFunctionCall
 		let addedNew = false;
 		/* past the call asked about, a call hands back what it returns; a plain read of another call is state it depends on, not its name */
 		const follow = currentId !== vtx.id && DfgVertex.isFunctionCall(currentVtx) ? EdgeType.Returns : UntargetedCallFollow;
-		for(const [tar, e] of graph.edgesFrom(currentId)) {
+		for(const [tar, e] of graph.edgesWith(currentId, follow)) {
 			if(DfEdge.includesType(e, follow) && DfEdge.doesNotIncludeType(e, UntargetedCallAvoid)
 				&& (DfEdge.includesType(e, EdgeType.Returns) || !DfgVertex.isFunctionCall(graph.getVertex(tar)))
 				&& (currentId !== vtx.id || !isWithinArgumentOf(graph, vtx.id, tar))) {

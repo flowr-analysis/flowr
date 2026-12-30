@@ -220,11 +220,7 @@ export class DataflowGraph<
 
 	/** The id list of `tag`, created on first use, so a caller adding many ids looks it up once. */
 	private typeList(tag: Vertex['tag']): NodeId[] {
-		let ids = this.types.get(tag);
-		if(ids === undefined) {
-			this.types.set(tag, ids = []);
-		}
-		return ids;
+		return getOrSet(this.types, tag, () => []);
 	}
 
 	private indexType(tag: Vertex['tag'], id: NodeId): void {
@@ -387,7 +383,7 @@ export class DataflowGraph<
 
 	/** Whether `id` is quoted, i.e. affected by a {@link EdgeType.NonStandardEvaluation} edge that keeps it from being evaluated (a loop's own NSE-marked body still is evaluated, so that does not count). */
 	public isQuoted(id: NodeId, withOutgoing = false): boolean {
-		for(const [source, e] of this.edgesTo(id)) {
+		for(const [source, e] of this.edgesToWith(id, EdgeType.NonStandardEvaluation)) {
 			if(this.quotes(source, e)) {
 				return true;
 			}
@@ -975,12 +971,7 @@ function reversed<Edge extends DfEdge>(edges: ReadonlyMap<NodeId, ReadonlyMap<No
 	const index = new Map<NodeId, Map<NodeId, Edge>>();
 	for(const [source, outgoing] of edges) {
 		for(const [target, edge] of outgoing) {
-			const into = index.get(target);
-			if(into === undefined) {
-				index.set(target, new Map([[source, edge]]));
-			} else {
-				into.set(source, edge);
-			}
+			getOrSet(index, target, () => new Map<NodeId, Edge>()).set(source, edge);
 		}
 	}
 	return index;

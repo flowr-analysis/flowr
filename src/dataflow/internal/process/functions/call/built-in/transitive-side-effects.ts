@@ -1389,7 +1389,7 @@ function readsSeeingAfter(graph: DataflowGraph, call: NodeId, name: BrandedIdent
 	const candidates = new Set(open.filter(r => r.name === name).map(r => r.nodeId));
 	/* the reads of a replaced definition are its incoming edges, so only those vertices are asked, not every vertex of the graph */
 	for(const target of replaced) {
-		for(const [id, edge] of graph.edgesTo(target)) {
+		for(const [id, edge] of graph.edgesToWith(target, EdgeType.Reads)) {
 			/* an argument reads the value of a call, not a name the call may define (an ambient state is defined at its call) */
 			if(DfEdge.includesType(edge, EdgeType.Reads) && DfEdge.doesNotIncludeType(edge, EdgeType.Argument)) {
 				candidates.add(id);

@@ -335,7 +335,7 @@ ${await (async() => {
 		return `
 ${text}
 
-Now, there are several edges, ${numberOfEdges} to be precise, although we are primarily interested in the ${info.dataflow.graph.outgoingEdges(callId)?.size ?? 0}
+Now, there are several edges, ${numberOfEdges} to be precise, although we are primarily interested in the ${info.dataflow.graph.edgesFrom(callId).size}
 edges going out from the call vertex \`${callId}\`.
 The ${linkEdgeName(EdgeType.Reads)} edge signals all definitions which are read by the \`foo\` identifier (similar to a [use vertex](#use-vertex)).
 While it seems to be somewhat redundant given the ${linkEdgeName(EdgeType.Calls)} edge that identifies the called [function definition](#function-definition-vertex),
@@ -1287,12 +1287,9 @@ ${await printDfGraphForCode(treeSitter, 'print(x)', { mark: new Set(['3->1']), c
 Retrieving the _types_ of the edge from the print call to its argument returns:
 ${await (async() => {
 			const dfg = await (await new FlowrAnalyzerBuilder().setParser(treeSitter).buildFor('print(x)')).dataflow();
-			const edge = dfg.graph.outgoingEdges(3);
-			if(edge) {
-				const wanted = edge.get(1);
-				if(wanted) {
-					return '`' + wanted.types + '`';
-				}
+			const wanted = dfg.graph.edgesFrom(3).get(1);
+			if(wanted) {
+				return '`' + wanted.types + '`';
 			}
 			throw new Error('Could not find edge');
 		})()}&mdash;which is usually not very helpful.

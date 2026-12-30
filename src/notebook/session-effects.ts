@@ -49,7 +49,7 @@ function listsAll(c: CellFactsCollector, node: RNode<ParentInformation> | undefi
  * the bindings of the environment (`attach(e)`), or the columns of the data set R ships (`attach(mtcars)`).
  */
 function attachedNames(graph: DataflowGraph, ast: NormalizedAst, call: NodeId): string[] {
-	return graph.ingoingEdges(call)?.entries().filter(([, e]) => DfEdge.includesType(e, EdgeType.Reads)).flatMap(([from]) => {
+	return graph.edgesTo(call).entries().filter(([, e]) => DfEdge.includesType(e, EdgeType.Reads)).flatMap(([from]) => {
 		const node = ast.idMap.get(from);
 		const parent = node === undefined ? undefined : RNode.directParent(node, ast.idMap);
 		if(RArgument.isNamed(parent)) {
@@ -58,7 +58,7 @@ function attachedNames(graph: DataflowGraph, ast: NormalizedAst, call: NodeId): 
 			return [NodeId.recoverBareName(from, ast.idMap) ?? ''];
 		}
 		return RSymbol.is(node) ? datasetShape(Identifier.getName(node.content))?.columns ?? [] : [];
-	}).filter(n => n !== '').toArray() ?? [];
+	}).filter(n => n !== '').toArray();
 }
 
 /** The effects of what binds or removes names of the session as a whole: `load`, `attach`, `rm`, code evaluated unseen, and what knitr is told to do. */

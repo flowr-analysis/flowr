@@ -130,7 +130,7 @@ export const Nse = {
 	/** Drops the non-standard-evaluation mark from the outgoing edges of `id` that `which` accepts, and reports them. */
 	unmark(this: void, graph: DataflowGraph, id: NodeId, which: (target: NodeId) => boolean = () => true): NodeId[] {
 		const dropped: NodeId[] = [];
-		for(const [target, edge] of graph.edgesFrom(id)) {
+		for(const [target, edge] of graph.edgesWith(id, EdgeType.NonStandardEvaluation)) {
 			if(DfEdge.includesType(edge, EdgeType.NonStandardEvaluation) && which(target)) {
 				graph.removeEdgeType(id, target, EdgeType.NonStandardEvaluation);
 				dropped.push(target);
@@ -155,7 +155,7 @@ export const Nse = {
 	 * is complete and that one while a call is still being processed.
 	 */
 	maskedName(this: void, graph: DataflowGraph, id: NodeId): boolean {
-		for(const [source, edge] of graph.edgesTo(id)) {
+		for(const [source, edge] of graph.edgesToWith(id, EdgeType.NonStandardEvaluation)) {
 			const call = DfEdge.includesType(edge, EdgeType.NonStandardEvaluation) ? graph.getVertex(source) : undefined;
 			if(DfgVertex.isFunctionCall(call) && call.name !== undefined && DataMaskingFunctionNames.has(Identifier.getName(call.name))) {
 				return true;
@@ -180,7 +180,7 @@ export const Nse = {
 			}
 			/* what is still marked are the names the data supplies, the unmarked ones mean the binding too */
 			const masked = new Set(bound);
-			for(const [target, edge] of graph.edgesFrom(id)) {
+			for(const [target, edge] of graph.edgesWith(id, EdgeType.NonStandardEvaluation)) {
 				if(DfEdge.includesType(edge, EdgeType.NonStandardEvaluation)) {
 					masked.add(target);
 				}
@@ -192,7 +192,7 @@ export const Nse = {
 			for(const target of masked) {
 				/* an operand takes data, so there a function of that name is not meant; anywhere else R may well find it */
 				if(readsOnlyFunctions(graph, target) && isOperand(graph, target)) {
-					for(const [definition, edge] of graph.edgesFrom(target)) {
+					for(const [definition, edge] of graph.edgesWith(target, EdgeType.Reads)) {
 						if(DfEdge.includesType(edge, EdgeType.Reads)) {
 							graph.removeEdgeType(target, definition, EdgeType.Reads);
 						}

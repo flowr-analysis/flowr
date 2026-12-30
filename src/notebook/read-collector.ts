@@ -74,8 +74,8 @@ export class ReadCollector {
 
 	/** whether the definition binds a value that is given by a pipe or as an argument (and no replacement) */
 	private isPiped(id: NodeId, vertex: DataflowGraphVertexInfo): boolean {
-		return DfgVertex.isVariableDefinition(vertex) && this.c.graph.ingoingEdges(id)?.entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.Reads)
-			&& DfEdge.includesType(e, EdgeType.Argument) && !this.c.isCall(from, BuiltInProcName.Replacement)) === true;
+		return DfgVertex.isVariableDefinition(vertex) && this.c.graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.Reads)
+			&& DfEdge.includesType(e, EdgeType.Argument) && !this.c.isCall(from, BuiltInProcName.Replacement));
 	}
 
 	/** collects what the node reads and defines, as run at `at` */

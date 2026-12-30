@@ -151,7 +151,7 @@ export class ValueHolders {
 	}
 
 	private isHanded(call: NodeId): boolean {
-		for(const [argument, edge] of this.graph.edgesFrom(call)) {
+		for(const [argument, edge] of this.graph.edgesWith(call, EdgeType.Argument)) {
 			if(DfEdge.includesType(edge, EdgeType.Argument) && this.holders.has(argument)) {
 				return true;
 			}

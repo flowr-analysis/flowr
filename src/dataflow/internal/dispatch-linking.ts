@@ -341,7 +341,7 @@ export function methodOnlyEdges(graph: DataflowGraph, call: NodeId, excluded: Re
 		}
 	}
 	const within = (bodies: readonly DataflowGraphVertexFunctionDefinition[], node: NodeId) => bodies.some(b => b.subflow.graph.has(node));
-	for(const [target, edge] of graph.edgesFrom(call)) {
+	for(const [target, edge] of graph.edgesWith(call, RegistrationEdges)) {
 		if(DfEdge.includesType(edge, RegistrationEdges) && DfEdge.doesNotIncludeType(edge, EdgeType.Argument) && DfgVertex.isVariableDefinition(graph.getVertex(target))) {
 			const registers = linkedFunctionIds(new Set([target]), graph);
 			if(registers.length > 0 && registers.every(r => excluded.has(r))) {

@@ -243,7 +243,7 @@ export function functionsRunIn(graph: DataflowGraph): (fn: NodeId) => readonly N
 	const runBy = memoizeByEdges(graph, node => {
 		const call = graph.getVertex(node) as DataflowGraphVertexFunctionCall;
 		/* the calls within a closure are linked only once the program is, until then they read what they call */
-		const read = call.onlyBuiltin ? new Set<never>() : getAllLinkedFunctionDefinitions(new Set(Dataflow.nameReadsOf(node, graph)), graph)[0];
+		const read = call.onlyBuiltin ? new Set<never>() : sharedFunctionWalks(graph).resolve(new Set(Dataflow.nameReadsOf(node, graph)))[0];
 		return Dataflow.targetsOf(graph, node, EdgeType.Calls).concat(Array.from(read.size > 0 ? read : callbacksOfUnseen(call, graph), ({ id }) => id));
 	});
 	return fn => callsIn(fn).flatMap(runBy);
@@ -836,12 +836,6 @@ function bindsNoName(vertex: DataflowGraphVertexInfo | undefined): boolean {
 	return DfgVertex.isFunctionCall(vertex) && vertex.origin !== 'unnamed' && vertex.origin.every(o => o === BuiltInProcName.Default || o === BuiltInProcName.Function);
 }
 
-/** Whether what is bound to `defined` may be the function `info` calls, or for a dispatch, a method of it. */
-function namesFunctionOf(info: DataflowGraphVertexFunctionCall, defined: BrandedIdentifier | undefined): boolean {
-	const name = info.name === undefined ? undefined : Identifier.getName(info.name);
-	return defined === undefined || name === undefined || defined === name || (DfgVertex.hasOrigin(info, BuiltInProcName.S3Dispatch) && defined.startsWith(`${name}.`));
-}
-
 /** Whether the call `info` may get its function from `target`, which it has the edge `e` to. */
 function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunctionCall, target: NodeId, e: DfEdge, unbound = false): boolean {
 	if(DfEdge.includesType(e, EdgeType.Calls)) {
@@ -864,14 +858,16 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 		return !RFunctionCall.isUnnamed(call) || isWithinCall(graph, call.calledFunction.info.id, target);
 	} else if(DfgVertex.isFunctionCall(vertex) && ((info.environment !== undefined && (unbound || bindsNoName(vertex))) || graph.view(FunctionWalks).handsBackFunction(target))) {
 		return false;
-	} else if(DfgVertex.isVariableDefinition(vertex) && !namesFunctionOf(info, NodeId.recoverBareName(target, graph.idMap))) {
-		/* a definition of another name is what the body reads, or what the call hands on (the parameters `NextMethod` passes to the next method) */
-		return false;
-	} else if(info.environment === undefined && !DfgVertex.isVariableDefinition(vertex)) {
+	} else if(info.environment === undefined) {
 		/*
 		 * a call that only reached built-ins when it was processed keeps no environment, so its name is bound by a definition or a built-in call of its scope binding names (`library(dplyr)`);
-		 * a use, a call of the code (what it lets escape is read at its definition) or a call elsewhere is what it waits for (an earlier call that may raise, a site signaling to a handler that leads to it)
+		 * a use, a call of the code (what it lets escape is read at its definition) or a call elsewhere is what it waits for (an earlier call that may raise, a site signaling to a handler that leads to it),
+		 * and a definition of another name is what it hands on (the parameters `NextMethod` passes to the next method)
 		 */
+		if(DfgVertex.isVariableDefinition(vertex)) {
+			const defined = graph.idMap === undefined ? undefined : NodeId.recoverBareName(target, graph.idMap);
+			return defined === undefined || info.name === undefined || defined === Identifier.getName(info.name);
+		}
 		return (!DfgVertex.isUse(vertex) || isWithinCall(graph, info.id, target)) && (!DfgVertex.isFunctionCall(vertex)
 			|| (vertex.origin !== 'unnamed' && vertex.origin.some(o => BindsNames.has(o)) && !DfgVertex.hasOrigin(vertex, BuiltInProcName.Function) && isInScopeOf(graph, info.id, target)));
 	}

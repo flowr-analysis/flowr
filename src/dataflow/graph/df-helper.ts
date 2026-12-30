@@ -8,7 +8,7 @@ import { emptyGraph } from './dataflowgraph-builder';
 import { getOriginInDfg, type Origin, OriginType } from '../origin/dfg-get-origin';
 import { getAliasesInDfg } from '../origin/dfg-get-aliases';
 import { ValueHolders } from './value-holders';
-import { GraphHelper } from './graph-helper';
+import { GraphHelper, throughSharedEffects } from './graph-helper';
 import { GraphVisualize } from './graph-visualize';
 import { ambientAccessOf, ambientAccessOfFunctions, computeCallGraphSummaries, foldCallGraph, propagateTransitiveSideEffects } from '../internal/process/functions/call/built-in/transitive-side-effects';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -131,12 +131,13 @@ export const Dataflow = {
 				found.push(source);
 			}
 		}
-		return found;
+		return throughSharedEffects(found, types, shared => graph.edgesTo(shared).keys());
 	},
 	/** Whether there is an edge from `from` to `to` that carries any of `types`. */
 	hasEdge(this: void, graph: DataflowGraph, from: NodeId, to: NodeId, types: EdgeType): boolean {
 		const edge = graph.edgesFrom(from).get(to);
-		return edge !== undefined && DfEdge.includesType(edge, types);
+		return (edge !== undefined && DfEdge.includesType(edge, types))
+			|| ((types & EdgeType.SideEffectOnCall) !== 0 && graph.edgesFrom(from).keys().some(NodeId.isSharedEffects) && Dataflow.targetsOf(graph, from, types).includes(to));
 	},
 	/** The function definitions (as nodes of the normalized AST) a call is linked to by a {@link EdgeType.Calls} edge, see {@link Dataflow.calleeIdsOf}. */
 	calleeDefinitionsOf(this: void, graph: DataflowGraph, call: NodeId): RFunctionDefinition<ParentInformation>[] {

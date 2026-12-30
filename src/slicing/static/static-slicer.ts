@@ -252,7 +252,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		const strictlyEnclosing = enclosingOf(id);
 		/* code in a function links to what it meets at all its calls, so also to what cannot meet the seeds; forward,
 		   a function links to all its calls, and none running before the seeds can */
-		const reachable = missesSeeds !== undefined && (strictlyEnclosing !== undefined || direction === SliceDirection.Forward)
+		const reachable = missesSeeds !== undefined && (strictlyEnclosing !== undefined || direction === SliceDirection.Forward || NodeId.isSharedEffects(id))
 			? withoutMissed(allEdges, missesSeeds) : allEdges;
 		if(reachable !== allEdges) {
 			cut.push(current);

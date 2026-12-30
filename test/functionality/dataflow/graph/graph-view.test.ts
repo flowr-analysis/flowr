@@ -60,6 +60,26 @@ describe('Graph views', () => {
 		});
 	});
 
+	test('values with more holders than one question may look at share what they find', () => {
+		const graph = emptyGraph().defineVariable('other', 'y').use('reader', 'y').reads('reader', 'other');
+		const [a, b] = ['a', 'b'].map(name => Array.from({ length: limits.steps + 2 }, (_, i) => `${name}${i}`));
+		for(const chain of [a, b]) {
+			graph.defineVariable(chain[0], 'x');
+			for(const [i, id] of chain.slice(1).entries()) {
+				graph.use(id, 'x').reads(id, chain[i]);
+			}
+		}
+		graph.withoutSharedTargetWalks(() => {
+			const holders = graph.view(AllHolders);
+			assert.sameMembers([...holders.of(a[0])], a, 'it misses none');
+			assert.includeMembers([...holders.of(b[0])], b);
+			assert.strictEqual(holders.of(b[0]), holders.of(a[0]));
+			assert.sameMembers([...holders.of('other')], ['other', 'reader'], 'a small one stays apart');
+			graph.addEdge('reader', b[b.length - 1], EdgeType.Reads);
+			assert.includeMembers([...holders.of(b[0])], ['reader'], 'what is linked later counts as well');
+		});
+	});
+
 	test('what a merge brings in counts as well', () => {
 		const graph = emptyGraph().defineVariable(0, 'x').use(1, 'x').reads(1, 0);
 		const more = emptyGraph().defineVariable(2, 'y').use(3, 'y').reads(3, 2);

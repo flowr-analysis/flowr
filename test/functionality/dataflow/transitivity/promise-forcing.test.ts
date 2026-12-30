@@ -17,7 +17,10 @@ describe('Transitivity through promises forced late, checked against R', withTre
 		{ name: 'a sibling argument written first', code: 'f <- function(p, q) { q; p }\nk <- 0\nprint(f(k, k <- 9))' },
 		{ name: 'a sibling argument written later', code: 'f <- function(p, q) { p; q }\nk <- 0\nprint(f(k, k <- 9))' },
 		{ name: 'forced by a closure after the call', code: 'mk <- function(a) function() a\nx <- 1\nh <- mk(x)\nx <- 5\nprint(h())' },
-		{ name: 'forced by a stored closure after the call', code: 'mk <- function(a) list(get = function() a)\nx <- 1\nh <- mk(x)\nx <- 5\nprint(h$get())' }
+		{ name: 'forced by a stored closure after the call', code: 'mk <- function(a) list(get = function() a)\nx <- 1\nh <- mk(x)\nx <- 5\nprint(h$get())' },
+		...['sapply(1, g)', 'do.call(g, list())', 'get("g")', 'match.fun("g")', 'Vectorize(g)'].map(promised => (
+			{ name: `${promised} looking up its function after the call`, code: `g <- function(...) 1\nmk <- function(p) function() { v <- p; if(is.function(v)) v() else v }\nh <- mk(${promised})\ng <- function(...) 2\nprint(h())` }
+		))
 	];
 	for(const c of cases) {
 		sliceMatchesR(parser, c);

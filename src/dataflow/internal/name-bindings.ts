@@ -310,7 +310,6 @@ class FunctionValueSearch {
 		this.searchPath = REnvironment.cleanOf(program.environment);
 	}
 
-	/** Whether the search gave up, so that it may have missed any function. */
 	public isCutShort(): boolean {
 		return this.steps > limits.steps;
 	}

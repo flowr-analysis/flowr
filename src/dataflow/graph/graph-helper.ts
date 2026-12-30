@@ -10,6 +10,7 @@ import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SlicingCriterion } from '../../slicing/criterion/parse';
 import { DfEdge, EdgeType } from './edge';
 import { DefaultMap } from '../../util/collections/defaultmap';
+import { closure } from '../../util/fixpoint';
 import { type DataflowGraphVertexFunctionDefinition, type DataflowGraphVertexInfo, DfgVertex } from './vertex';
 
 /** what {@link GraphHelper.reachable} follows and where it stops */
@@ -22,6 +23,12 @@ export interface ReachOptions {
 	readonly cds?:      boolean;
 	/** an endpoint: it is part of the result, what it leads to is not */
 	readonly stopAt?:   (id: NodeId) => boolean;
+}
+
+/** The `ids` at an end of edges carrying `types`, with those a call and what it changes meet in replaced by what is `beyond` them, see {@link NodeId.sharedEffects}. */
+export function throughSharedEffects(ids: NodeId[], types: EdgeType, beyond: (shared: NodeId) => Iterable<NodeId>): NodeId[] {
+	return (types & EdgeType.SideEffectOnCall) === 0 || !ids.some(NodeId.isSharedEffects) ? ids
+		: closure(ids, id => NodeId.isSharedEffects(id) ? beyond(id) : []).values().filter(id => !NodeId.isSharedEffects(id)).toArray();
 }
 
 /**
@@ -107,7 +114,7 @@ export const GraphHelper = {
 				found.push(target);
 			}
 		}
-		return found;
+		return throughSharedEffects(found, types, shared => graph.edgesFrom(shared).keys());
 	},
 	/** The ids of the function definitions a call is linked to by a {@link EdgeType.Calls} edge (empty if none, e.g. for built-ins). */
 	calleeIdsOf(this: void, graph: DataflowGraph, call: NodeId): NodeId[] {

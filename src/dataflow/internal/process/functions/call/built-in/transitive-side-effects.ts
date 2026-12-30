@@ -104,8 +104,8 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 	let outlives: ((parameter: NodeId) => boolean) | undefined;
 	const definedAfter = definitionsAfter(graph, idMap);
 	const methods = methodsByGeneric(graph);
-	/* a method defined after the call changes what the same code evaluates to from then on */
-	const methodsAfter = (call: NodeId, generic: BrandedIdentifier) => methods.get(generic)?.flatMap(method => definedAfter(call, method)) ?? [];
+	/* a function or method of it defined after the call changes what the same code evaluates to from then on */
+	const methodsAfter = (call: NodeId, name: BrandedIdentifier) => [name].concat(methods.get(name) ?? []).flatMap(n => definedAfter(call, n));
 	let forcing: ((holder: NodeId, inner: NodeId) => Ternary) | undefined;
 	const keepForced = keepForcedBefore(graph, idMap);
 	const callsOfPromise = callsOfPromises(graph);
@@ -126,12 +126,12 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 		if(kept === false) {
 			continue;
 		}
-		const args = vertex.args.filter(FunctionArgument.isNotEmpty).map(a => ({ ids: new Set(RNode.collectAllIds(idMap.get(a.nodeId))), at: a.nodeId }));
-		/* what each write is named, and the argument it is written in, if any */
-		const writes = new Map<BrandedIdentifier, [NodeId, ReadonlySet<NodeId> | undefined][]>();
+		const args = vertex.args.filter(FunctionArgument.isNotEmpty).map(a => ({ ids: writtenInArgument(a.nodeId, id, graph, idMap), at: a.nodeId }));
+		/* the writes by their name and the argument they are in, if any */
+		const writes = new DefaultMap<BrandedIdentifier, Map<ReadonlySet<NodeId> | undefined, NodeId[]>>(() => new Map());
 		function write(name: BrandedIdentifier | undefined, def: NodeId, within?: ReadonlySet<NodeId>) {
 			if(name !== undefined) {
-				getOrSet(writes, name, () => []).push([def, within]);
+				getOrSet(writes.get(name), within, () => []).push(def);
 			}
 		}
 		for(const def of Dataflow.sourcesOf(graph, id, EdgeType.SideEffectOnCall)) {
@@ -148,7 +148,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 		}
 		const laterDefinitionsOf = memoize((name: BrandedIdentifier) => definedAfter(id, name));
 		/* what the call and the code after it write under a name, the same list for every read of it */
-		const changesOf = memoize((name: BrandedIdentifier) => (writes.get(name) ?? []).filter(([, within]) => within === undefined).map(([def]) => def).concat(laterDefinitionsOf(name)));
+		const changesOf = memoize((name: BrandedIdentifier) => (writes.get(name).get(undefined) ?? []).concat(laterDefinitionsOf(name)));
 		for(const { ids, at } of args) {
 			/* a promise the package function surely forces sees nothing defined after the call */
 			const forcedInCall = kept?.has(at) === false;
@@ -163,6 +163,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 			};
 			let bound: readonly NodeId[] | undefined;
 			let evaluatesTo: ReadonlySet<NodeId> | undefined;
+			const read = new Set<BrandedIdentifier>();
 			const parameters = () => bound ??= Dataflow.targetsOf(graph, at, EdgeType.DefinesOnCall);
 			for(const node of ids) {
 				const inner = graph.getVertex(node);
@@ -183,8 +184,8 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 				if(name === undefined) {
 					continue;
 				}
-				for(const [def, within] of writes.get(name) ?? []) {
-					if(within !== ids) {
+				for(const [within, defs] of writes.get(name)) {
+					for(const def of within === ids ? [] : defs) {
 						graph.addEdge(node, def, EdgeType.Reads);
 					}
 				}
@@ -198,10 +199,12 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 						linkCallsOfPromise(graph, parameters().flatMap(callsOfPromise), after, held);
 					}
 				}
-				if(kept === undefined && changesOf(name).length > 0) {
-					keepForced(parameters(), changesOf(name));
-				}
+				read.add(name);
 				(order ??= new PromiseOrder(graph, idMap)).settle(id, at, node, name);
+			}
+			const changes = kept === undefined ? read.values().flatMap(changesOf).toArray() : [];
+			if(changes.length > 0) {
+				keepForced(parameters(), changes);
 			}
 		}
 	}
@@ -227,6 +230,21 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 			}
 		}
 	}
+}
+
+/** All that is written in the argument `arg` of `call`, with what its calls hand on without it being written as such (`get("x")` the name `x`, `Vectorize(f)` a function of its own). */
+function writtenInArgument(arg: NodeId, call: NodeId, graph: DataflowGraph, idMap: AstIdMap): ReadonlySet<NodeId> {
+	const node = idMap.get(arg);
+	const ids = new Set(RNode.collectAllIds(node?.info.parent === call ? node : RNode.iterateParents(node, idMap).find(p => p.info.parent === call) ?? node));
+	for(const id of ids) {
+		const inner = graph.getVertex(id);
+		for(const handed of DfgVertex.isFunctionCall(inner) ? inner.args : []) {
+			if(FunctionArgument.isNotEmpty(handed)) {
+				ids.add(handed.nodeId);
+			}
+		}
+	}
+	return ids;
 }
 
 /** The calls of a parameter by its name, looked up again only once the reads of the parameter changed. */
@@ -1161,11 +1179,30 @@ function propagateTransitiveDefinitions(graph: DataflowGraph, environment: REnvi
 		}
 		return escaping;
 	});
+	/* the functions calling each other share their summary, so a call reaching many of them (every method of a generic) takes it once */
+	const callsOf = new Map<ReadonlySet<NodeId>, { readonly fn: NodeId, readonly calls: Set<NodeId> }>();
 	for(const [id] of graph.verticesOfType(VertexType.FunctionCall)) {
-		/* the functions calling each other share their summary, so a call reaching many of them (every method of a generic) takes it once */
-		for(const escaping of new Set(Dataflow.calleeIdsOf(graph, id).map(target => summary.get(target)))) {
-			for(const def of escaping === undefined ? [] : materialized(escaping)) {
-				graph.addEdge(def, id, EdgeType.SideEffectOnCall);
+		for(const fn of Dataflow.calleeIdsOf(graph, id)) {
+			const escaping = summary.get(fn);
+			if(escaping !== undefined && escaping.size > 0) {
+				getOrSet(callsOf, escaping, () => ({ fn, calls: new Set<NodeId>() })).calls.add(id);
+			}
+		}
+	}
+	for(const [escaping, { fn, calls }] of callsOf) {
+		let effects = materialized(escaping);
+		if(effects.size * calls.size > limits.alternatives) {
+			/* they meet in one vertex, which is all the calls depend on */
+			const shared = NodeId.sharedEffects(fn);
+			graph.addVertex({ tag: VertexType.Value, id: shared, cds: undefined }, undefined);
+			for(const def of effects) {
+				graph.addEdge(def, shared, EdgeType.SideEffectOnCall);
+			}
+			effects = new Set([shared]);
+		}
+		for(const def of effects) {
+			for(const call of calls) {
+				graph.addEdge(def, call, EdgeType.SideEffectOnCall);
 			}
 		}
 	}

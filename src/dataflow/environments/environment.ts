@@ -390,7 +390,7 @@ export class Environment implements IEnvironment {
 		}
 		/* the result may hold the frame of either side, as it is or as its base, so a later write there has to fork */
 		this.sharedMemory = other.sharedMemory = true;
-		/* nothing here leaves the bindings of the other side as the result */
+		/* with nothing bound here, the result is what the other side binds */
 		let frame = this.frame.size === 0 && applyCds === undefined ? other.frame : this.frame;
 		for(const [key, values] of frame === other.frame ? [] : other.frame) {
 			const old = frame.get(key);

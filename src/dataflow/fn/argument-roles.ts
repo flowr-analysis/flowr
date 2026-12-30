@@ -47,8 +47,8 @@ export interface ArgumentRolesOptions {
  * What each definition in `ids` does with its formals, as {@link ArgProps}.
  * @useInstead {@link FunctionSemantics.argumentRoles}
  */
-export function argumentRolesOfFunctions(this: void, ids: Iterable<NodeId>, graph: DataflowGraph, options: ArgumentRolesOptions = {}): Record<NodeId, FunctionArgumentRoles> {
-	const state = roleStateOf(graph, options);
+export function argumentRolesOfFunctions(this: void, ids: Iterable<NodeId>, graph: DataflowGraph, { ctx, maxDepth = limits.depth }: ArgumentRolesOptions = {}): Record<NodeId, FunctionArgumentRoles> {
+	const state: RoleState = { graph, info: builtInLookup(ctx), maxDepth, args: new Map(), identities: new Map(), sameValue: new Map() };
 	const all: Record<NodeId, FunctionArgumentRoles> = {};
 	for(const id of ids) {
 		const roles = rolesOf(id, state);
@@ -75,10 +75,6 @@ interface RoleState extends LookupState {
 	readonly identities: Map<NodeId, ReadonlySet<NodeId>[]>
 	/** what {@link sameValueAs} answered per node, which every walk through the node asks again */
 	readonly sameValue:  Map<NodeId, readonly [branches: readonly NodeId[], steps: readonly NodeId[]]>
-}
-
-function roleStateOf(graph: DataflowGraph, { ctx, maxDepth = limits.depth }: ArgumentRolesOptions): RoleState {
-	return { graph, info: builtInLookup(ctx), maxDepth, args: new Map(), identities: new Map(), sameValue: new Map() };
 }
 
 function rolesOf(id: NodeId, state: RoleState): FunctionArgumentRoles {

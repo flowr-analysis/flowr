@@ -27,6 +27,7 @@ function startsNumeric<S extends string>(id: S): boolean {
 
 /** see {@link NodeId.anonymousCall} */
 const AnonymousCallPrefix = 'anon-';
+const SharedEffectsPrefix = 'shared-effects-';
 
 /**
  * What a {@link NodeId} is: the identity of a node within one analysis, plus the built-in and `pkg::fn`
@@ -153,6 +154,14 @@ export const NodeId = {
 	/** Whether `id` is a made-up {@link NodeId.anonymousCall}. */
 	isAnonymousCall(this: void, id: NodeId): boolean {
 		return typeof id === 'string' && id.startsWith(AnonymousCallPrefix);
+	},
+	/** The id of the vertex the dataflow graph makes up between many definitions escaping `functionId` and the many calls that run it. */
+	sharedEffects(this: void, functionId: NodeId): NodeId {
+		return SharedEffectsPrefix + String(functionId);
+	},
+	/** Whether `id` is a made-up {@link NodeId.sharedEffects}. */
+	isSharedEffects(this: void, id: NodeId): boolean {
+		return typeof id === 'string' && id.startsWith(SharedEffectsPrefix);
 	},
 	/** The node `id` belongs to; for a made-up {@link NodeId.anonymousCall} the anonymous function it calls. */
 	nodeOf<Info>(this: void, id: NodeId, idMap: AstIdMap<Info> | undefined): RNode<Info & ParentInformation> | undefined {

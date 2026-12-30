@@ -111,7 +111,8 @@ function namesWithin<Info>(expr: NodeId, graph: DataflowGraph, idMap: AstIdMap<I
 			if(DfgVertex.isFunctionCall(vertex)) {
 				names.push([id, name, false]);
 				for(const def of Dataflow.sourcesOf(graph, id, EdgeType.SideEffectOnCall)) {
-					const written = NodeId.recoverBareName(def, idMap);
+					/* a call changing something else (`plot(x)` the device) binds no name */
+					const written = DfgVertex.isVariableDefinition(graph.getVertex(def)) ? NodeId.recoverBareName(def, idMap) : undefined;
 					if(written !== undefined) {
 						names.push([def, written, true]);
 					}
@@ -212,10 +213,10 @@ export const Deferred = {
 	 * Worked out once per expression and function, as long as the graph gains no reads of variables.
 	 */
 	definitionsReadBy<Info>(this: void, graph: DataflowGraph, { called, bodyOf }: NameIndex, idMap: AstIdMap<Info & ParentInformation>): (expr: NodeId) => ReadonlySet<ReadonlySet<NodeId>> {
-		const definitionsOf = (reads: readonly NodeId[]) => reads.flatMap(read => Dataflow.targetsOf(graph, read, EdgeType.Reads)).filter(d => DfgVertex.isVariableDefinition(graph.getVertex(d)));
+		const definitionsOf = (reads: Iterable<NodeId>) => Iterator.from(reads).flatMap(read => Dataflow.targetsOf(graph, read, EdgeType.Reads)).filter(d => DfgVertex.isVariableDefinition(graph.getVertex(d)));
 		const summaries = new ReachSummaries<NodeId, ReadonlySet<NodeId>>(
 			fn => new Set(bodyOf(fn).calls.flatMap(called).map(f => f.id)),
-			fn => new Set(definitionsOf([...bodyOf(fn).uses.values()].flat().filter(use => readsFromOutside(graph, use, fn)))),
+			fn => new Set(definitionsOf(bodyOf(fn).uses.values().flatMap(uses => uses).filter(use => readsFromOutside(graph, use, fn)))),
 			Monoid.set()
 		);
 		return memoize(expr => {
@@ -240,7 +241,7 @@ export const Deferred = {
 			}
 		}
 		/* a write within a callee happens at its call, and one no force precedes or none follows cannot lie between two */
-		const writes = [...read].flatMap(d => [d, ...Dataflow.targetsOf(graph, d, EdgeType.SideEffectOnCall)])
+		const writes = [...read].flatMap(d => [d].concat(Dataflow.targetsOf(graph, d, EdgeType.SideEffectOnCall)))
 			.filter(w => (reach.before ??= reachableTo(cfg, sites)).has(w) && (reach.after ??= reachableFrom(cfg, sites)).has(w));
 		if(writes.length === 0) {
 			return;
@@ -384,8 +385,8 @@ export const Deferred = {
 			}
 			for(const [name, named] of uses) {
 				const definitions = seenByAForceNamed(name).filter(d => visibleFrom(fn, d, graph, idMap));
-				for(const use of definitions.length === 0 ? [] : named.filter(u => readsFromOutside(graph, u, fn))) {
-					for(const definition of definitions) {
+				for(const use of definitions.length === 0 ? [] : named) {
+					for(const definition of readsFromOutside(graph, use, fn) ? definitions : []) {
 						reads.add(use, definition, EdgeType.Reads);
 					}
 				}

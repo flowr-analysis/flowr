@@ -280,6 +280,9 @@ plot(b$v)`;
 			assertSliced(label(`globals written again after a read, ${limit}`, ['name-normal', 'function-calls', 'super-left-assignment']),
 				shell, 'f <- function() { s <<- 1; t <<- 2; NULL }\ng <- function() f()\ng()\nprint(t)\ng()', ['4@print'],
 				'f <- function() t <<- 2\ng <- function() f()\ng()\nprint(t)', { flowrConfig });
+			assertSliced(label(`environment handed on and written by functions, ${limit}`, ['name-normal', 'function-calls', 'dollar-access']),
+				shell, 'mk <- function(v) { e <- new.env(); e$a <- v; e }\nid <- function(z) z\nx <- id(mk(1))\nset <- function(e, v) e$a <- v\nset(x, 10)\nu <- 4\nprint(x$a)', ['7@print'],
+				'mk <- function(v) {\n        e <- new.env()\n        e$a <- v\n        e\n    }\nid <- function(z) z\nx <- id(mk(1))\nset <- function(e, v) e$a <- v\nset(x, 10)\nprint(x$a)', { flowrConfig, expectedOutput: '[1] 10' });
 			assertSlicedF(label(`fields written two calls down, ${limit}`, ['name-normal', 'function-calls', 'dollar-access']),
 				shell, 'f <- function(e, v) { e$a <- 1; e$b <- v; e$c <- 3 }\ng <- function(e, v) f(e, v)\ne <- new.env()\nx <- 5\ng(e, x)\nprint(e$b)\nprint(1)', ['4@x'],
 				'f <- function(e, v) {\n        e$a <- 1\n        e$b <- v\n        e$c <- 3\n    }\ng <- function(e, v) f(e, v)\nx <- 5\ng(e, x)\nprint(e$b)', { flowrConfig });

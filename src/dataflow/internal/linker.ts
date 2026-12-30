@@ -287,7 +287,7 @@ export function linkFreeReads(graph: DataflowGraph, fnSubflow: DataflowGraphVert
 		let callee: readonly REnvironmentInformation[] | undefined;
 		let lexical: REnvironmentInformation | undefined;
 		const instance = fnSubflow.in.length === 0 ? undefined : instanceBindingsOfMethod(fnId, graph, idMap);
-		const readWhereCalled = readsOfUncalledClosures(fnId, fnSubflow, graph, idMap);
+		const readWhereCalled = graph.view(FunctionWalks).uncalledIn(fnId, () => readsOfUncalledClosures(fnId, fnSubflow, graph, idMap));
 		/* for each open ingoing reference, try to resolve it here, and if so, add a read edge from the call to signal that it reads it */
 		for(const ingoing of fnSubflow.in) {
 			const name = ingoing.name;
@@ -605,19 +605,21 @@ function originsOfHeld(graph: DataflowGraph): ReachSummaries<NodeId, ReadonlySet
 	return new ReachSummaries(from, own, { empty: new Set(), concat: unionOfSets });
 }
 
-/** Whatever may hold the environment `producer` creates, on its own or within something else; its fields only without the `origins` telling them apart. */
-function holdersOfEnvironment(producer: NodeId, graph: DataflowGraph, origins?: ReachSummaries<NodeId, ReadonlySet<NodeId | undefined>>): ReadonlySet<NodeId> {
-	const holders = new Set([producer]);
+/** Whatever may hold an environment the `producers` create, on its own or within something else, only a part if it is more than `most`; its fields only without the `origins` telling them apart. */
+function holdersOfEnvironment(producers: readonly NodeId[], graph: DataflowGraph, most: number, origins?: ReachSummaries<NodeId, ReadonlySet<NodeId | undefined>>): ReadonlySet<NodeId> {
+	const holders = new Set(producers);
 	const hasOrigin = (id: NodeId, origin: BuiltInProcName) => DfgVertex.hasOrigin(graph.getVertex(id), origin);
 	const isItself = (id: NodeId) => {
 		const held = RSymbol.is(graph.idMap?.get(id)) ? origins?.of(id) : undefined;
-		return held !== undefined && held.has(producer) && !held.has(undefined);
+		return held !== undefined && producers.some(p => held.has(p)) && !held.has(undefined);
 	};
 	/* the value of `e$f <- v` is `v` rather than the `e` its replacement hands on */
 	const takesValue = (by: NodeId, assigned: NodeId) => hasOrigin(assigned, BuiltInProcName.Replacement) && DfgVertex.isFunctionCall(graph.getVertex(by)) && !hasOrigin(by, BuiltInProcName.Replacement);
 	const passes = (by: NodeId, holder: NodeId) => !takesValue(by, holder) && !(hasOrigin(by, BuiltInProcName.Access) && isItself(holder));
 	for(const [by, holder, edge] of Dataflow.usesOfValue(graph, holders, true, passes)) {
-		if(DfEdge.doesNotIncludeType(edge, EdgeType.Argument) || hasOrigin(holder, BuiltInProcName.Replacement)) {
+		if(holders.size > most) {
+			break;
+		} else if(DfEdge.doesNotIncludeType(edge, EdgeType.Argument) || hasOrigin(holder, BuiltInProcName.Replacement)) {
 			continue;
 		} else if(hasOrigin(by, BuiltInProcName.Replacement)) {
 			for(const user of Dataflow.sourcesOf(graph, by, EdgeType.Returns).filter(user => takesValue(user, by))) {
@@ -699,10 +701,7 @@ export function linkUsesOfHeldEnvironments(graph: DataflowGraph): void {
 	const held = new Map<NodeId, { readonly holders: ReadonlySet<NodeId>, readonly uses: readonly EnvironmentUse[] }>();
 	/* the environments a write may go to, which then hold whatever holds the write */
 	const writtenBy = new DefaultMap<NodeId, NodeId[]>(() => []);
-	for(const [producer] of graph.verticesOfType(VertexType.FunctionCall).filter(([, call]) => DfgVertex.hasAnyOrigin(call, EnvironmentProducers))) {
-		/* a field of the environment itself holds something else unless the program stores the environment there */
-		const ofItself = holdersOfEnvironment(producer, graph, origins);
-		const holders = storesHeld(ofItself) ? holdersOfEnvironment(producer, graph) : ofItself;
+	const hold = (producers: readonly NodeId[], holders: ReadonlySet<NodeId>) => {
 		/* the innermost access of a path tells best what is used, but the last one may be any field */
 		const inner = (h: NodeId) => {
 			const access = accessOf(h, idMap);
@@ -711,10 +710,29 @@ export function linkUsesOfHeldEnvironments(graph: DataflowGraph): void {
 		const uses = holders.values().filter(h => !inner(h)).map(useOf).filter(isNotUndefined)
 			/* `l$n` is no field of the environment if `l` is a list holding it */
 			.filter(u => u.fields.length !== 1 || !RSymbol.is(idMap.get(u.holder)) || !Dataflow.valueSources(u.holder, graph)?.every(isList)).toArray();
-		held.set(producer, { holders, uses });
-		for(const write of holders.values().map(h => fieldAssignmentOf(h, idMap)).filter(isNotUndefined)) {
-			writtenBy.get(write).push(producer);
+		for(const producer of producers) {
+			held.set(producer, { holders, uses });
 		}
+		for(const write of holders.values().map(h => fieldAssignmentOf(h, idMap)).filter(isNotUndefined)) {
+			writtenBy.get(write).push(...producers);
+		}
+	};
+	/* environments held in more than `limits.steps` places share most of these, so they are looked at as one */
+	const wide: NodeId[] = [];
+	for(const [producer] of graph.verticesOfType(VertexType.FunctionCall).filter(([, call]) => DfgVertex.hasAnyOrigin(call, EnvironmentProducers))) {
+		/* a field of the environment itself holds something else unless the program stores the environment there */
+		let holders = holdersOfEnvironment([producer], graph, limits.steps, origins);
+		if(holders.size <= limits.steps && storesHeld(holders)) {
+			holders = holdersOfEnvironment([producer], graph, limits.steps);
+		}
+		if(holders.size > limits.steps) {
+			wide.push(producer);
+		} else {
+			hold([producer], holders);
+		}
+	}
+	if(wide.length > 0) {
+		hold(wide, holdersOfEnvironment(wide, graph, Infinity));
 	}
 	const edges = new PendingEdges();
 	const grouped = new Set<NodeId>();
@@ -815,7 +833,7 @@ export type CalledFunctions = {
 };
 
 function returnsDefinition(graph: DataflowGraph, call: NodeId): boolean {
-	for(const [target, edge] of graph.edgesFrom(call)) {
+	for(const [target, edge] of graph.edgesWith(call, EdgeType.Returns)) {
 		if(DfEdge.includesType(edge, EdgeType.Returns) && DfgVertex.isFunctionDefinition(graph.getVertex(target))) {
 			return true;
 		}
@@ -1005,7 +1023,7 @@ function findCallTargets(call: NodeId, graph: DataflowGraph, environment: REnvir
 	const readsNoFunction = refType !== ReferenceType.Function || DfgVertex.hasOrigin(info, BuiltInProcName.EnvContents);
 	const followBits = !readsNoFunction && (DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed) || functionCallDefs.length === 0) ? FCallLinkReadBits : EdgeType.Calls;
 	const unbound = known !== undefined && functionCallDefs.length === 0;
-	for(const [target, edge] of graph.edgesFrom(call)) {
+	for(const [target, edge] of graph.edgesWith(call, followBits)) {
 		if(DfEdge.includesType(edge, followBits) && DfEdge.doesNotIncludeType(edge, EdgeType.Argument) && (known !== undefined || !NodeId.isBuiltIn(target))
 			&& mayBeFunctionSource(graph, info, target, edge, unbound)) {
 			functionCallDefs.push(target);
@@ -1126,6 +1144,7 @@ class FunctionWalks implements GraphView {
 	private names:          GrowingReach<WalkState, readonly NodeId[]> | undefined;
 	/** the walks telling calls apart, only as long as no vertex they came to changes */
 	private perCall:        LinkedFunctionResolver | undefined;
+	private readonly uncalled = new Map<NodeId, (read: NodeId) => boolean>();
 
 	constructor(graph: DataflowGraph) {
 		this.graph = graph;
@@ -1166,7 +1185,13 @@ class FunctionWalks implements GraphView {
 		return this.perCall ??= new LinkedFunctionResolver(this.graph, this);
 	}
 
+	/** Answers `find` once per function until the graph gains a vertex: a closure called only since has its reads linked by that call. */
+	public uncalledIn(fn: NodeId, find: () => (read: NodeId) => boolean): (read: NodeId) => boolean {
+		return getOrSet(this.uncalled, fn, find);
+	}
+
 	public entered(): void {
+		this.uncalled.clear();
 		this.names = undefined;
 	}
 
@@ -1211,6 +1236,7 @@ class FunctionWalks implements GraphView {
 
 	public cleared(): void {
 		this.visited.clear();
+		this.uncalled.clear();
 		this.ends.reset();
 		this.names = this.perCall = undefined;
 	}

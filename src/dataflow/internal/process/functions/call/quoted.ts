@@ -46,10 +46,6 @@ import { limits } from '../../../../limits';
 
 type Reach = NonNullable<ForceSites['reach']>;
 
-/** Calls capturing every argument as a language object, unlike `quote` marking the one it captures. */
-export const CapturingCalls: ReadonlySet<BrandedIdentifier> = new Set(['expression']);
-/** Calls capturing an expression as a promise, forced at some later read of the variable they bind. */
-const DelayingCalls: ReadonlySet<BrandedIdentifier> = new Set(['delayedAssign']);
 /** How a value reaches its use: `DefinedByOnCall` is the hop from a parameter to its argument, and an argument counts because a call handing back one of them, a container included, must not hide the capture inside. */
 const ValueFlow: EdgeType = EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOnCall | EdgeType.Returns | EdgeType.Argument;
 
@@ -61,8 +57,7 @@ export const Quoted = {
 		if(!DfgVertex.isFunctionCall(vertex)) {
 			return [];
 		}
-		const marked = DfgVertex.hasOrigin(vertex, BuiltInProcName.Quote);
-		return marked || CapturingCalls.has(Identifier.getName(vertex.name)) ? capturedArgumentsOf(graph, id, marked) : [];
+		return DfgVertex.hasOrigin(vertex, BuiltInProcName.Quote) ? capturedArgumentsOf(graph, id) : [];
 	},
 
 	/** Every expression the value at `id` may hold, with the call that captured it. Several is normal. */
@@ -105,14 +100,15 @@ export const Quoted = {
 	/** The variable a delaying call (`delayedAssign`) binds its promise to. */
 	promisedBinding(this: void, graph: DataflowGraph, id: NodeId): NodeId | undefined {
 		const vertex = graph.getVertex(id);
-		return DfgVertex.isFunctionCall(vertex) && DelayingCalls.has(Identifier.getName(vertex.name))
+		/* an assignment binds a promise if it captures its value unevaluated */
+		return DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment) && capturedArgumentsOf(graph, id).length > 0
 			? Dataflow.sourcesOf(graph, id, EdgeType.DefinedBy).find(target => DfgVertex.isVariableDefinition(graph.getVertex(target))) : undefined;
 	},
 
 	/** The promise a delaying call (`delayedAssign`) captures, with the variable it is bound to. */
 	promiseOf(this: void, graph: DataflowGraph, id: NodeId): { readonly binding: NodeId, readonly promise: NodeId } | undefined {
 		const binding = Quoted.promisedBinding(graph, id);
-		const promise = binding === undefined ? undefined : capturedArgumentsOf(graph, id, true)[0];
+		const promise = binding === undefined ? undefined : capturedArgumentsOf(graph, id)[0];
 		return promise === undefined || binding === undefined ? undefined : { binding, promise };
 	},
 
@@ -156,11 +152,8 @@ export const Quoted = {
 				Deferred.link(graph, installed, namesOnce(), idMap);
 				graph.addEdge(id, installed, EdgeType.Returns);
 			}
-			if(DelayingCalls.has(Identifier.getName(vertex.name))) {
-				const promise = capturedArgumentsOf(graph, id, true)[0];
-				if(promise === undefined) {
-					continue;
-				}
+			const promise = DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment) ? capturedArgumentsOf(graph, id)[0] : undefined;
+			if(promise !== undefined) {
 				const promised = namesOnce();
 				const binding = Quoted.promisedBinding(graph, id);
 				const flow = binding === undefined ? undefined : cfgOnce();
@@ -364,7 +357,7 @@ function* installedLanguageOf(graph: DataflowGraph, id: NodeId, installers: () =
 		let installs = false;
 		const captured: NodeId[] = [];
 		for(const by of Dataflow.targetsOf(graph, definition, EdgeType.DefinedBy)) {
-			const captures = capturedArgumentsOf(graph, by, true);
+			const captures = capturedArgumentsOf(graph, by);
 			if(captures.length > 0) {
 				captured.push(...captures);
 			} else if(DfgVertex.hasOrigin(graph.getVertex(by), BuiltInProcName.Replacement) && installers().has(by)) {
@@ -382,10 +375,10 @@ function languageInstallersOf(graph: DataflowGraph, environment: REnvironmentInf
 		&& CallProps.hasAny(callFnProps(id, { graph, environment }), CallProp.Lang)).map(([id]) => id));
 }
 
-/** The arguments a call captures: the ones it marked as unevaluated, or, for a call that reads its arguments and still hands back the language object they form, all of them. */
-function capturedArgumentsOf(graph: DataflowGraph, id: NodeId, marked: boolean): readonly NodeId[] {
+/** The arguments a call captures, which it marked as unevaluated. */
+function capturedArgumentsOf(graph: DataflowGraph, id: NodeId): readonly NodeId[] {
 	return [...graph.edgesFrom(id)]
-		.filter(([, edge]) => DfEdge.includesType(edge, EdgeType.Argument) && (!marked || DfEdge.includesType(edge, EdgeType.NonStandardEvaluation)))
+		.filter(([, edge]) => DfEdge.includesType(edge, EdgeType.Argument) && DfEdge.includesType(edge, EdgeType.NonStandardEvaluation))
 		.map(([target]) => target);
 }
 

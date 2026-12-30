@@ -69,8 +69,6 @@ export interface ContractScope {
 	readonly parameterReads:  Map<NodeId, boolean>
 }
 
-const LoadingCalls: ReadonlySet<BrandedIdentifier> = new Set(['loadNamespace', 'requireNamespace', 'attachNamespace', 'registerS3method', 'source', 'sys.source', 'attach']);
-
 /** Whether something besides the program may register S3 methods: a package it loads, attaches, or reaches into. */
 function loadsPackages(this: void, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
 	if(ctx.deps.getDependencies().length > 0) {
@@ -81,7 +79,7 @@ function loadsPackages(this: void, graph: DataflowGraph, ctx: ReadOnlyFlowrAnaly
 			continue;
 		}
 		const namespace = Identifier.getNamespace(vertex.name);
-		if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Library) || (namespace !== undefined && !isBaseRPackage(namespace)) || LoadingCalls.has(Identifier.getName(vertex.name))) {
+		if(DfgVertex.hasAnyOrigin(vertex, [BuiltInProcName.Library, BuiltInProcName.Source, BuiltInProcName.Attach]) || (namespace !== undefined && !isBaseRPackage(namespace)) || Identifier.getName(vertex.name) === 'registerS3method') {
 			return true;
 		}
 	}

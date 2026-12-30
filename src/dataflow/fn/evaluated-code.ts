@@ -11,19 +11,18 @@ import { Dataflow } from '../graph/df-helper';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { type BrandedIdentifier, Identifier } from '../environments/identifier';
 
-/** What runs code it is handed: `do.call` evaluates the language among its arguments. */
-const RunsCode: ReadonlySet<BrandedIdentifier> = new Set(['eval', 'evalq', 'eval.parent', 'eval_tidy', 'eval_bare', 'do.call']);
+/** What runs the code written in it: `do.call` evaluates the language among its arguments. */
+const RunsWritten: ReadonlySet<BrandedIdentifier> = new Set(['evalq', 'do.call']);
 /** What hands back the code it is written with, so that the names in it are all there are. */
 const HandsBackWritten: ReadonlySet<BrandedIdentifier> = new Set(['quote', 'expression', 'expr', '~']);
 
 function runsCode(vertex: DataflowGraphVertexFunctionCall): boolean {
-	return RunsCode.has(Identifier.getName(vertex.name)) || DfgVertex.hasOrigin(vertex, BuiltInProcName.StringTemplate);
+	return DfgVertex.hasAnyOrigin(vertex, [BuiltInProcName.Eval, BuiltInProcName.StringTemplate]) || RunsWritten.has(Identifier.getName(vertex.name));
 }
 
 /** Whether all the names the code run by the call may hold are written where it is: `eval(quote(x + 1))`, `glue("{x}")`, `evalq(x)`. */
 function isWrittenOut(vertex: DataflowGraphVertexFunctionCall, graph: DataflowGraph, idMap: AstIdMap): boolean {
-	const name = Identifier.getName(vertex.name);
-	if(name === 'evalq' || name === 'do.call') {
+	if(RunsWritten.has(Identifier.getName(vertex.name))) {
 		return true;
 	}
 	const strings = DfgVertex.hasOrigin(vertex, BuiltInProcName.StringTemplate);

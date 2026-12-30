@@ -4,7 +4,7 @@ import { EdgeType } from '../graph/edge';
 import { Dataflow } from '../graph/df-helper';
 import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexFunctionDefinition, DfgVertex } from '../graph/vertex';
 import { type ArgProps, type BuiltInFnInfo, ArgProp, FnSig as Sig } from '../environments/built-in-props';
-import { Identifier, type BrandedIdentifier } from '../environments/identifier';
+import type { Identifier } from '../environments/identifier';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { ReachSummaries } from '../../util/fixpoint';
 import { Monoid } from '../../util/monoid';
@@ -12,13 +12,10 @@ import { Monoid } from '../../util/monoid';
 /** What flowR states about the built-in a call names, see {@link BuiltInFnInfo}. */
 export type BuiltInLookup = (name: Identifier) => BuiltInFnInfo | undefined;
 
-/** the assignments binding in the frame they run in, which is a scope of the function's own */
-const FrameLocalBinders: ReadonlySet<BrandedIdentifier> = new Set(['<-', '=', '->', ':=', 'assign']);
-
 /** Whether the call binds a name beyond its own frame ({@link CallProp.Scope}): `y <<- 1`, `library(x)`, `assign` to an env do; `y <- 1` does not. */
 export function bindsOutside(vertex: DataflowGraphVertexFunctionCall, info: BuiltInFnInfo | undefined, graph: DataflowGraph): boolean {
-	const name = Identifier.getName(vertex.name);
-	if(!FrameLocalBinders.has(name) && (!name.endsWith('<-') || Dataflow.superAssigns(graph, vertex.id))) {
+	/* a plain assignment binds in the frame it runs in, which is a scope of the function's own */
+	if(!DfgVertex.hasAnyOrigin(vertex, [BuiltInProcName.Assignment, BuiltInProcName.Replacement]) || Dataflow.superAssigns(graph, vertex.id)) {
 		return true;
 	}
 	return info?.sig !== undefined && Sig.posWith(Sig.layout(info.sig), vertex.args.map(FunctionArgument.getName), ArgProp.Written).length > 0;

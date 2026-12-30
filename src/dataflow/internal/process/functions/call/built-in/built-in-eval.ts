@@ -10,7 +10,8 @@ import { type ParentInformation, sourcedDeterministicCountingIdGenerator } from 
 import {
 	type PotentiallyEmptyRArgument,
 	RFunctionCall,
-	EmptyArgument
+	EmptyArgument,
+	type RNamedFunctionCall
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RForLoop } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
@@ -25,7 +26,6 @@ import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effec
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { uniqueArray } from '../../../../../../util/collections/arrays';
 import {
-	Identifier,
 	ReferenceType,
 	type NamedInGraphIdentifierDefinition,
 	type BrandedIdentifier
@@ -37,7 +37,7 @@ import { envirOf, pipedCall, resolveArgToEnvirOrAmbiguous, routeWrittenToStackEn
 import { evaluateInEnvir, keepReturnsInEval, linkToEvaluation, literalFrameOf } from './built-in-local';
 import { REnvironment } from '../../../../../environments/environment';
 import { isReservedName } from '../../../../../environments/reserved-names';
-import { CapturingCalls, EvalFormals, namesSpelledIn } from '../quoted';
+import { EvalFormals, namesSpelledIn } from '../quoted';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { RValue } from '../../../../../eval/values/r-value';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
@@ -47,7 +47,6 @@ import { callNamedFunction, resolveFunctionArgument, type ResolvedFunctionArgume
 import type { FunctionArgument } from '../../../../../graph/graph';
 import { limits } from '../../../../../limits';
 
-const SymbolConstructors: ReadonlySet<BrandedIdentifier> = new Set(['as.name', 'as.symbol']);
 const StringParsers: ReadonlySet<BrandedIdentifier> = new Set(['str2lang', 'str2expression']);
 
 /** Process a call to `eval()`, trying to resolve the code being evaluated if possible. */
@@ -160,16 +159,20 @@ function quotedCodeOf<OtherInfo>(node: RNode<OtherInfo & ParentInformation>, dat
 	return code === undefined || code.length === 0 || code.some(isUndefined) ? undefined : code as RNode<OtherInfo & ParentInformation>[];
 }
 
+/** What the built-in the call `node` names states about the code it captures, `undefined` if it captures none. */
+function quotingOf<OtherInfo>(node: RNamedFunctionCall<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>) {
+	const defs = Resolve.byNameAndType(node.functionName.content, data.environment, ReferenceType.Function);
+	const target = defs?.length === 1 && defs[0].type === ReferenceType.BuiltInFunction ? defs[0] : undefined;
+	return target?.processorName === BuiltInProcName.Quote ? target.config : undefined;
+}
+
 /** The one expression a call to a built-in capturing code (`quote`, `bquote`, `expression`) holds on to, unless it is being evaluated already; `substitute(expr, env)` replaces names before anything runs. */
 function capturedBy<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): RNode<OtherInfo & ParentInformation> | undefined {
 	if(!RFunctionCall.isNamed(node)) {
 		return undefined;
 	}
-	const defs = Resolve.byNameAndType(node.functionName.content, data.environment, ReferenceType.Function);
-	const target = defs?.length === 1 && defs[0].type === ReferenceType.BuiltInFunction ? defs[0] : undefined;
-	const quotes = target?.processorName === BuiltInProcName.Quote ? target.config : undefined;
-	const index = quotes !== undefined ? quotes.quoteArgumentsWithIndex
-		: target !== undefined && CapturingCalls.has(Identifier.getName(node.functionName.content)) ? 0 : undefined;
+	const quotes = quotingOf(node, data);
+	const index = quotes?.quoteArgumentsWithIndex;
 	const code = index === undefined || node.arguments.length !== index + 1 ? undefined
 		: quotes?.namesSymbol ? data.completeAst.idMap.get(synthesizedTargetId(node.info.id, 0)) : RArgument.valueOf(node.arguments[index]);
 	return code === undefined || data.referenceChain.includes(evaluationOf(code.info.id)) ? undefined : code;
@@ -275,7 +278,7 @@ function constructedCallOf<OtherInfo>(node: RNode<OtherInfo & ParentInformation>
 		: RFunctionCall.isNamed(val, 'as.call') && Resolve.isBuiltIn(val.functionName.content, data.environment, ReferenceType.Function) ? listEntriesOf(RFunctionCall.soleArgument(val.arguments)?.value, data)
 			: undefined;
 	const named = parts === undefined ? undefined : RArgument.valueOf(parts[0]);
-	const name = RFunctionCall.isNamed(named, SymbolConstructors) && Resolve.isBuiltIn(named.functionName.content, data.environment, ReferenceType.Function)
+	const name = RFunctionCall.isNamed(named) && quotingOf(named, data)?.namesSymbol
 		? RFunctionCall.soleArgument(named.arguments)?.value : named;
 	const fn = name === undefined ? undefined : resolveFunctionArgument(name, data, { unquoteFunction: true });
 	if(fn === undefined || fn.anonymous || parts === undefined) {

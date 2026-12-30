@@ -54,7 +54,7 @@ import { AmbientStateName } from '../../../../../environments/ambient-state-name
 import { SourceRange } from '../../../../../../util/range';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
-import { OperatorUsedAs } from '../../../../../environments/default-builtin-config/base-operators';
+import { AssignmentKind } from '../../../../../environments/default-builtin-config/base-operators';
 import { memoize } from '../../../../../../util/collections/defaultmap';
 
 /** the calls that only jump, group, or bind, which signal nothing of their own (what they evaluate is a site of its own) */
@@ -509,7 +509,7 @@ function keepEscapingWritesBeforeRaise(fn: NodeId, raising: readonly NodeId[], g
 	function superAssigns(id: NodeId) {
 		const node = idMap.get(id);
 		const parent = node && RNode.directParent(node, idMap);
-		return RBinaryOp.is(parent) && (parent.operator === '<<-' || parent.operator === '->>');
+		return RBinaryOp.assignment(parent)?.kind === AssignmentKind.Super;
 	}
 	const escaping = [...subflow.subflow.graph].filter(id => DfgVertex.isVariableDefinition(graph.getVertex(id)) && RNode.findEnclosing(id, idMap, RFunctionDefinition.is) === fn
 		&& (superAssigns(id) || Dataflow.targetsOf(graph, id, EdgeType.SideEffectOnCall).length > 0));
@@ -608,10 +608,7 @@ const NeverRaises: ReadonlySet<BuiltInProcName> = new Set([BuiltInProcName.Expre
 	BuiltInProcName.Break, BuiltInProcName.Return, BuiltInProcName.Function, BuiltInProcName.FunctionDefinition, BuiltInProcName.Quote]);
 
 function bindsName(node: RNode<ParentInformation>): boolean {
-	if(!RBinaryOp.is(node) || RBinaryOp.getOperatorInfo(node)?.usedAs !== OperatorUsedAs.Assignment) {
-		return false;
-	}
-	const target = node.operator.startsWith('->') ? node.rhs : node.lhs;
+	const target = RBinaryOp.assignment(node)?.target;
 	return RSymbol.is(target) || RString.is(target);
 }
 

@@ -20,6 +20,7 @@ import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/nod
 import { RandomDraws } from './resolve-numbers';
 import { BaseDatasets, BaseValues, baseRExportOwner, isBaseRPackage } from '../../../util/r-base-packages';
 import { getOrSet } from '../../../util/collections/defaultmap';
+import { AssignmentKind } from '../../environments/default-builtin-config/base-operators';
 
 /**
  * What the code binds, read off its syntax as a whole (a notebook runs its cells in any order): for each name the values
@@ -45,19 +46,17 @@ interface Bindings {
 export type CodeAnswers = Readonly<Record<'calls' | 'any' | 'draws', Map<string, boolean>>>;
 
 /** the calls binding names their code does not show, by the processor of their built-in */
-const DynamicBinders: ReadonlySet<string> = new Set([BuiltInProcName.Attach, BuiltInProcName.Load, BuiltInProcName.Source, BuiltInProcName.Eval, BuiltInProcName.ListToEnv]);
-/** the calls binding the name their first argument gives, which binds a name the code does not show unless it is a string */
-const NamedBinders: ReadonlySet<string> = new Set(['assign', 'delayedAssign', 'makeActiveBinding']);
-/** the calls declaring methods a function may dispatch to, as `setMethod("mean", "character", ...)` does */
-const Dispatchers: ReadonlySet<string> = new Set(['setGeneric', 'setMethod', 'setGroupGeneric', 'setReplaceMethod', 'registerS3method', '.S3method']);
-/** the assignment operators, whether they assign to the right */
-const Assignments: Readonly<Record<string, boolean>> = { '<-': false, '=': false, '<<-': false, ':=': false, '->': true, '->>': true };
+const DynamicBinders: ReadonlySet<string> = new Set([BuiltInProcName.Attach, BuiltInProcName.Load, BuiltInProcName.Source, BuiltInProcName.Eval, BuiltInProcName.ListToEnv,
+	/* they declare methods a function may dispatch to, as `setMethod("mean", "character", ...)` does */
+	BuiltInProcName.ClassRelation, BuiltInProcName.S7NewGeneric, BuiltInProcName.AssignmentLike]);
 
 /** how a call of the function binds names: by attaching packages, by the name its first argument gives, or in a way flowR cannot tell from the code */
 function binderKind(name: string, ctx: ReadOnlyFlowrAnalyzerContext): 'library' | 'named' | 'dynamic' | undefined {
-	const processors = ctx.env.builtInDefinitionsOf(Identifier.make(name)).flatMap(d => d.type === ReferenceType.BuiltInFunction && d.processorName !== undefined ? [d.processorName] : []);
-	return processors.includes(BuiltInProcName.Library) ? 'library' : NamedBinders.has(name) ? 'named'
-		: Dispatchers.has(name) || processors.some(p => DynamicBinders.has(p)) ? 'dynamic' : undefined;
+	const known = ctx.env.builtInDefinitionsOf(Identifier.make(name)).filter(d => d.type === ReferenceType.BuiltInFunction);
+	return known.some(d => d.processorName === BuiltInProcName.Library) ? 'library'
+		/* a name the code does not show unless it is a string */
+		: known.some(d => d.processorName === BuiltInProcName.Assignment && d.config?.targetVariable) ? 'named'
+			: known.some(d => d.processorName !== undefined && DynamicBinders.has(d.processorName)) ? 'dynamic' : undefined;
 }
 
 /** the bindings per id map, which grows while the analysis runs (by more code, but mostly by argument ids of nodes it has) */
@@ -115,10 +114,11 @@ function codeBindings(idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): Reado
 		if(id !== node.info.id) {
 			continue;
 		}
-		if(RBinaryOp.is(node) && Object.hasOwn(Assignments, node.operator)) {
-			const [target, value] = Assignments[node.operator] ? [node.rhs, node.lhs] : [node.lhs, node.rhs];
+		const assigned = RBinaryOp.assignment(node);
+		if(assigned !== undefined) {
+			const { target, value, kind } = assigned;
 			const name = nameOf(target);
-			const escapes = node.operator === '<<-' || node.operator === '->>';
+			const escapes = kind === AssignmentKind.Super;
 			if(name !== undefined) {
 				bind(name, runsOnce(node, idMap) ? value : undefined, escapes);
 			} else {
@@ -191,8 +191,7 @@ export const CodeBindings = {
 	namesBoundWithin(this: void, code: RNodeWithParent): ReadonlySet<string> {
 		const names = new Set<string>();
 		RNode.visitAst(code, node => {
-			const target = RForLoop.is(node) ? node.variable
-				: RBinaryOp.is(node) && Object.hasOwn(Assignments, node.operator) ? (Assignments[node.operator] ? node.rhs : node.lhs) : undefined;
+			const target = RForLoop.is(node) ? node.variable : RBinaryOp.assignment(node)?.target;
 			const name = nameOf(target) ?? nameOf(rootSymbol(target));
 			if(name !== undefined) {
 				names.add(name);

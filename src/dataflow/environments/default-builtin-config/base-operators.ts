@@ -22,6 +22,15 @@ export enum OperatorWrittenAs {
 	Prefix = 'prefix'
 }
 
+export enum AssignmentKind {
+	/** a variable of the frame it runs in, `x <- 1` */
+	Local = 'local',
+	/** a variable of an enclosing frame, `x <<- 1` */
+	Super = 'super',
+	/** a column of a data.table, `d[, x := 1]` */
+	Table = 'table'
+}
+
 export enum OperatorUsedAs {
 	Assignment = 'assignment',
 	Operation  = 'operation',
@@ -43,12 +52,14 @@ export interface OperatorFacts {
 	readonly writtenAs:        OperatorWrittenAs;
 	readonly arity:            OperatorArity;
 	readonly usedAs:           OperatorUsedAs;
+	/** what an {@link OperatorUsedAs.Assignment|assignment} binds */
+	readonly assigns?:         AssignmentKind;
 	readonly category?:        OperatorCategory;
 	/** the capabilities this operator maps to */
 	readonly capabilities:     SupportedFlowrCapabilityId[];
 }
 
-function operator(name: BrandedIdentifier, stringUsedInRAst: OperatorFacts['stringUsedInRAst'], capabilities: SupportedFlowrCapabilityId[], more: Partial<Pick<OperatorFacts, 'arity' | 'writtenAs' | 'category' | 'usedAs'>> = {}): OperatorFacts {
+function operator(name: BrandedIdentifier, stringUsedInRAst: OperatorFacts['stringUsedInRAst'], capabilities: SupportedFlowrCapabilityId[], more: Partial<Pick<OperatorFacts, 'arity' | 'writtenAs' | 'category' | 'usedAs' | 'assigns'>> = {}): OperatorFacts {
 	return { name, stringUsedInRAst, capabilities, usedAs: OperatorUsedAs.Operation, writtenAs: OperatorWrittenAs.Infix, arity: OperatorArity.Binary, ...more };
 }
 
@@ -59,7 +70,8 @@ const assignment = (kind: SupportedFlowrCapabilityId): SupportedFlowrCapabilityI
 const InArithmetic = { category: OperatorCategory.Arithmetic } as const;
 const InComparison = { category: OperatorCategory.Comparison } as const;
 const InLogical = { category: OperatorCategory.Logical } as const;
-const Assigns = { usedAs: OperatorUsedAs.Assignment } as const;
+const Assigns = { usedAs: OperatorUsedAs.Assignment, assigns: AssignmentKind.Local } as const;
+const SuperAssigns = { usedAs: OperatorUsedAs.Assignment, assigns: AssignmentKind.Super } as const;
 
 /** The built-in definitions of R's operators, each stating the {@link OperatorFacts} of the names it defines. */
 export const OperatorDefinitions = [
@@ -127,7 +139,7 @@ export const OperatorDefinitions = [
 		{ props: CallProp.Invisible | CallProp.Scope },
 		{
 			assumePrimitive: true,
-			operators:       { ':=': operator('left assignment', RawRType.LeftAssign, assignment('local-table-assignment'), Assigns) }
+			operators:       { ':=': operator('left assignment', RawRType.LeftAssign, assignment('local-table-assignment'), { ...Assigns, assigns: AssignmentKind.Table }) }
 		}
 	),
 	fn(['<<-'], BuiltInProcName.Assignment,
@@ -139,7 +151,7 @@ export const OperatorDefinitions = [
 		},
 		{
 			assumePrimitive: true,
-			operators:       { '<<-': operator('left global assignment', RawRType.LeftAssign, assignment('super-left-assignment'), Assigns) }
+			operators:       { '<<-': operator('left global assignment', RawRType.LeftAssign, assignment('super-left-assignment'), SuperAssigns) }
 		}
 	),
 	fn(['->'], BuiltInProcName.Assignment,
@@ -164,7 +176,7 @@ export const OperatorDefinitions = [
 		},
 		{
 			assumePrimitive: true,
-			operators:       { '->>': operator('right global assignment', RawRType.RightAssign, assignment('super-right-assignment'), Assigns) }
+			operators:       { '->>': operator('right global assignment', RawRType.RightAssign, assignment('super-right-assignment'), SuperAssigns) }
 		}
 	),
 	/* only `&&`/`||` short-circuit */

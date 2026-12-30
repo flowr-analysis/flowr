@@ -44,7 +44,6 @@ import { AmbientAccess } from '../../../../../graph/ambient-access';
 import { type AmbientFamily, AmbientStateName, GraphicsDevices, MessageSinks, OutputSinks, KeyedAccumulators, KeyedState, PlainPackageName, UnknownKey } from '../../../../../environments/ambient-state-name';
 import { flagValue, forwardsDots, keysOf, keyedWrites, stringValuesOf } from './built-in-ambient-keys';
 import { Ternary, TernaryLogic } from '../../../../../../util/logic';
-import { OperatorUsedAs } from '../../../../../environments/default-builtin-config/base-operators';
 import { RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { RWhileLoop } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-while-loop';
 import { RForLoop } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
@@ -1376,7 +1375,7 @@ function signaledClasses(call: RFunctionCall<ParentInformation>, targets: readon
 function readMaySignal(symbol: RSymbol<ParentInformation>, graph: DataflowGraph, environment: REnvironmentInformation, idMap: AstIdMap): boolean {
 	/* the body of a closure the block calls is not part of the graph of the block */
 	const vertex = graph.getVertex(symbol.info.id);
-	if(vertex === undefined ? NotRead.has(symbol.info.role) || (symbol.info.role === RoleInParent.BinaryOperationLhs && assigns(RNode.directParent(symbol, idMap))) : !DfgVertex.isUse(vertex)) {
+	if(vertex === undefined ? NotRead.has(symbol.info.role) || (symbol.info.role === RoleInParent.BinaryOperationLhs && RBinaryOp.assignment(RNode.directParent(symbol, idMap)) !== undefined) : !DfgVertex.isUse(vertex)) {
 		return false;
 	}
 	const definitions = Resolve.byName(symbol.content, environment) ?? [];
@@ -1387,16 +1386,12 @@ function readMaySignal(symbol: RSymbol<ParentInformation>, graph: DataflowGraph,
 		const at = idMap.get(d.nodeId);
 		const by = at && RNode.directParent(at, idMap);
 		/* an assignment operator evaluates its value right away */
-		return !assigns(by);
+		return RBinaryOp.assignment(by) === undefined;
 	});
 }
 
 /** the places a symbol names something rather than reads it */
 const NotRead: ReadonlySet<RoleInParent> = new Set([RoleInParent.FunctionCallName, RoleInParent.ParameterName, RoleInParent.ArgumentName, RoleInParent.ForVariable]);
-
-function assigns(node: RNode<ParentInformation> | undefined): boolean {
-	return RBinaryOp.is(node) && RBinaryOp.getOperatorInfo(node)?.usedAs === OperatorUsedAs.Assignment;
-}
 
 /** Whether a call of the closure `definition` errs for its arguments alone, as one it has no parameter for. */
 function rejectsArguments(definition: RFunctionDefinition<ParentInformation>, call: RFunctionCall<ParentInformation>): boolean {
@@ -1415,7 +1410,7 @@ function warningSites<OtherInfo>(roots: readonly RNode<OtherInfo & ParentInforma
 		/* what follows a statement that always exits never runs and has no vertex */
 		if(RFunctionDefinition.is(node) || (data.unreachable?.has(node.info.id) === true && !graph.hasVertex(node.info.id))) {
 			return true;
-		} else if(RBinaryOp.is(node) ? RBinaryOp.getOperatorInfo(node)?.usedAs !== OperatorUsedAs.Assignment : RUnaryOp.is(node) || RAccess.is(node)) {
+		} else if(RBinaryOp.is(node) ? RBinaryOp.assignment(node) === undefined : RUnaryOp.is(node) || RAccess.is(node)) {
 			sites.add(node.info.id);
 		} else if(signal !== undefined && (RSymbol.is(node) ? readMaySignal(node, graph, data.environment, data.completeAst.idMap) : testsValue(node))) {
 			sites.add(node.info.id);

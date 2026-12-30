@@ -25,6 +25,7 @@ import { RAccess } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-acce
 import { RFunctionDefinition } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { Dataflow } from '../../../../graph/df-helper';
 import { UnnamedFunctionCallPrefix } from '../../../../environments/built-in-kinds';
+import { AssignmentKind } from '../../../../environments/default-builtin-config/base-operators';
 export { UnnamedFunctionCallPrefix } from '../../../../environments/built-in-kinds';
 
 /** Whether a `$`/`[[` access callee resolved a field to a stored function: a resolved dispatch (`dispatch$foo()`) carries a `Returns` edge from the access node to the field target (in addition to the base `Returns` to `accessedId`), while an opaque object (`g$greet()` on an untracked `g`) only carries the base `Returns`. */
@@ -102,8 +103,9 @@ function processCallOfUnknown<OtherInfo>(functionCall: RUnnamedFunctionCall<Othe
 			finalGraph.addEdge(functionRootId, init.nodeId, EdgeType.Calls);
 			/* a reference class method's `v <<- x` and `initFields(v = x)` set fields of the new instance, which it then holds */
 			RNode.visitAst(data.completeAst.idMap.get(init.nodeId), n => {
-				if(RBinaryOp.is(n) && n.operator === '<<-') {
-					finalGraph.addEdge(functionRootId, n.lhs.info.id, EdgeType.Reads);
+				const assigned = RBinaryOp.assignment(n);
+				if(assigned?.kind === AssignmentKind.Super) {
+					finalGraph.addEdge(functionRootId, assigned.target.info.id, EdgeType.Reads);
 				} else if(RFunctionCall.isNamed(n, 'initFields')) {
 					for(const a of n.arguments) {
 						if(a !== EmptyArgument && a.value !== undefined) {

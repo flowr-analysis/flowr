@@ -15,10 +15,12 @@ import type { REnvironmentInformation } from '../dataflow/environments/environme
 import { EdgeType } from '../dataflow/graph/edge';
 import type { AstIdMap, RNodeWithParent } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { assignment, type InlinePlan } from './clone-ast';
+import type { InlinePlan } from './clone-ast';
 import { DfgVertex } from '../dataflow/graph/vertex';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import { symbolOrStringName } from '../dataflow/internal/process/functions/call/built-in/built-in-library';
+import { AssignmentKind } from '../dataflow/environments/default-builtin-config/base-operators';
+import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 
 const CallTypes: ReadonlySet<RType> = new Set([RType.FunctionCall, RType.BinaryOp, RType.UnaryOp, RType.Access]);
 
@@ -68,9 +70,9 @@ export function planInlining(root: RNodeWithParent, graph: DataflowGraph, idMap:
 	const replace = new Map<NodeId, RNodeWithParent>();
 	const drop = new Set<NodeId>();
 	RNode.visitAst(root, node => {
-		const assign = assignment(node);
+		const assign = RBinaryOp.assignment(node);
 		const list = RNode.directParent(node, idMap);
-		if(!assign || assign.super || !RExpressionList.is(list) || !DfgVertex.hasOrigin(graph.getVertex(node.info.id), BuiltInProcName.Assignment)) {
+		if(!assign || assign.kind === AssignmentKind.Super || !RExpressionList.is(list) || !DfgVertex.hasOrigin(graph.getVertex(node.info.id), BuiltInProcName.Assignment)) {
 			return;
 		}
 		const { target, value } = assign;

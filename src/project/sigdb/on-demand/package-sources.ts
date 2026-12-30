@@ -8,6 +8,8 @@ import { ArgProp } from '../../../dataflow/environments/built-in-props';
 import { parseRRegexPattern } from '../../../util/r-regex';
 import { uniqueArray } from '../../../util/collections/arrays';
 import { TreeSitterType } from '../../../r-bridge/lang-4.x/tree-sitter/tree-sitter-types';
+import { BuiltInOperators } from '../../../dataflow/environments/default-builtin-config/base-operators';
+import { RawRType } from '../../../r-bridge/lang-4.x/ast/model/type';
 
 /**
  * What flowR recovers of a package from its sources: the exports its `NAMESPACE` states (an `exportPattern`
@@ -33,9 +35,6 @@ export function isPackageCodeFile(path: string): boolean {
 export function isRecoveredFile(path: string): boolean {
 	return path === 'DESCRIPTION' || path === 'NAMESPACE' || isPackageCodeFile(path);
 }
-
-const AssignLeft = new Set(['<-', '=', '<<-', ':=']);
-const AssignRight = new Set(['->', '->>']);
 
 /** the name a definition binds, without the quotes or backticks it may be written with */
 function boundName(node: Parser.SyntaxNode): string | undefined {
@@ -79,9 +78,12 @@ function assignment(node: Parser.SyntaxNode): { name: string, value: Parser.Synt
 	if(node.type !== TreeSitterType.BinaryOperator) {
 		return undefined;
 	}
-	const operator = node.childForFieldName('operator')?.type ?? '';
-	const [target, value] = AssignLeft.has(operator) ? [node.childForFieldName('lhs'), node.childForFieldName('rhs')]
-		: AssignRight.has(operator) ? [node.childForFieldName('rhs'), node.childForFieldName('lhs')] : [null, null];
+	const facts = BuiltInOperators.get(node.childForFieldName('operator')?.type ?? '');
+	if(facts?.assigns === undefined) {
+		return undefined;
+	}
+	const toRight = facts.stringUsedInRAst === RawRType.RightAssign;
+	const [target, value] = [node.childForFieldName(toRight ? 'rhs' : 'lhs'), node.childForFieldName(toRight ? 'lhs' : 'rhs')];
 	const name = target === null ? undefined : boundName(target);
 	return name === undefined || value === null ? undefined : { name, value };
 }

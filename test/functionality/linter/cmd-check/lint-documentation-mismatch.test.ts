@@ -26,6 +26,7 @@ describe('flowR linter', withTreeSitter(parser => {
 		});
 
 		describe('undocumented objects', () => {
+			lint('an object assigned to the right', 'f <- function(x) x\n1 -> g', { 'NAMESPACE': 'export(f)\nexport(g)', 'man/f.Rd': rd('f', 'f(x)', ['x']) }, [{ kind: 'undocumented-object', name: 'g' }]);
 			lint('exported object without alias', 'f <- function(x) x\ng <- function(y) y', { 'NAMESPACE': 'export(f)\nexport(g)', 'man/f.Rd': rd('f', 'f(x)', ['x']) }, [
 				{ kind: 'undocumented-object', name: 'g', certainty: LintingResultCertainty.Certain, message: 'Undocumented code object: \'g\'', loc: [2, 1, 2, 1, '/pkg/R/code.R'] }
 			]);

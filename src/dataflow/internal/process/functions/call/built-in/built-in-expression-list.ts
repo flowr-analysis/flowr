@@ -527,7 +527,8 @@ export function valuesBoundBy(definition: NodeId, recorded: readonly NodeId[] | 
 	}
 	const node = graph.idMap?.get(definition);
 	const parent = node?.info.parent === undefined ? undefined : graph.idMap?.get(node.info.parent);
-	return RBinaryOp.is(parent) && parent.lhs === node && ['<-', '=', '<<-'].includes(parent.operator) ? [parent.rhs] : [];
+	const assigned = RBinaryOp.assignment(parent);
+	return assigned !== undefined && assigned.target === node ? [assigned.value] : [];
 }
 
 /** The functions written down that `node` is or, as a symbol, may be bound to in `environment`, also by plain copies (`g <- f`). */

@@ -36,6 +36,7 @@ import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RBinaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import { AssignmentKind } from '../environments/default-builtin-config/base-operators';
 
 /** Copies the unknown side effects and ambient accesses of the selected ids of `graph` to `df`. */
 function copySelectedMarks(graph: DataflowGraph, df: DataflowGraph, select: ReadonlySet<NodeId>): DataflowGraph {
@@ -271,8 +272,7 @@ export const Dataflow = {
 			return false;
 		}
 		const assignment = RNode.findEnclosing(id, graph.idMap, RBinaryOp.is);
-		const operator = assignment === undefined ? undefined : (graph.idMap.get(assignment) as RBinaryOp | undefined)?.operator;
-		return operator === '<<-' || operator === '->>';
+		return assignment !== undefined && RBinaryOp.assignment(graph.idMap.get(assignment))?.kind === AssignmentKind.Super;
 	},
 	/** Whether only one of the conditions has to hold: past `if(a) if(b) return()` either `a` or `b` was false, although `b` was only asked if `a` was true. */
 	needsOnlyOneOf(this: void, conditions: readonly ControlDependency[], graph: DataflowGraph): boolean {

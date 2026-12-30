@@ -27,6 +27,7 @@ import { callsBuiltIn } from '../../linter-util';
 import { at, boundName, type CmdCheckResult, packageCalls, packageInfo, printer, projectNodes } from './cmd-check-util';
 import { RForLoop } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
+import { AssignmentKind } from '../../../dataflow/environments/default-builtin-config/base-operators';
 
 /** how the code changes the global environment or the search path */
 export type GlobalEnvironmentModificationKind =
@@ -123,7 +124,11 @@ export function targetVariable(lhs: RNode<ParentInformation>): BrandedIdentifier
 	}
 }
 
-const LocalAssignments: ReadonlySet<BrandedIdentifier> = new Set(['<-', '=', '->']);
+/** what `node` assigns to if it does so with an operator of the given kind */
+function assignedBy(node: RNode<ParentInformation>, kind: AssignmentKind): BrandedIdentifier | undefined {
+	const assigned = RBinaryOp.assignment(node);
+	return assigned?.kind === kind ? targetVariable(assigned.target) : undefined;
+}
 
 /**
  * The names a scope (a function definition or `local` call) binds itself: its parameters, the targets of its plain
@@ -139,7 +144,7 @@ function localBindings(scope: RNode<ParentInformation>, memo: Map<NodeId, Readon
 		if(RFunctionDefinition.is(node)) {
 			return true;
 		}
-		const name = RBinaryOp.is(node) && LocalAssignments.has(node.operator) ? targetVariable(node.operator === '->' ? node.rhs : node.lhs)
+		const name = RBinaryOp.is(node) ? assignedBy(node, AssignmentKind.Local)
 			: RForLoop.is(node) ? Identifier.getName(node.variable.content)
 				: RFunctionCall.isNamed(node, 'assign') && node.arguments[0] !== EmptyArgument && RString.is(node.arguments[0]?.value) ? node.arguments[0].value.content.str
 					: undefined;
@@ -192,15 +197,13 @@ function topLevelBindings(ast: NormalizedAst, isPackageCode: (file: string | und
 	const names = new Set<BrandedIdentifier>();
 	const idMap = ast.idMap;
 	for(const node of projectNodes(ast)) {
-		if(!RBinaryOp.is(node) || !LocalAssignments.has(node.operator) || !isPackageCode(node.info.file)) {
+		const name = assignedBy(node, AssignmentKind.Local);
+		if(name === undefined || !isPackageCode(node.info.file)) {
 			continue;
 		}
 		const parent = RNode.directParent(node, idMap);
 		if(parent === undefined || (RExpressionList.is(parent) && parent.info.parent === undefined)) {
-			const name = targetVariable(node.operator === '->' ? node.rhs : node.lhs);
-			if(name !== undefined) {
-				names.add(name);
-			}
+			names.add(name);
 		}
 	}
 	return names;
@@ -258,10 +261,7 @@ export const GLOBAL_ENVIRONMENT_MODIFICATION = {
 			const topLevel = topLevelBindings(ast, pkg.isPackageCode);
 			const scopes = new Map<NodeId, ReadonlySet<BrandedIdentifier>>();
 			for(const { node } of elements.getElements()) {
-				if(!RBinaryOp.is(node) || (node.operator !== '<<-' && node.operator !== '->>') || !pkg.isPackageCode(node.info.file)) {
-					continue;
-				}
-				const variable = targetVariable(node.operator === '->>' ? node.rhs : node.lhs);
+				const variable = pkg.isPackageCode(node.info.file) ? assignedBy(node, AssignmentKind.Super) : undefined;
 				if(variable === undefined || allowed.has(variable)) {
 					continue;
 				}

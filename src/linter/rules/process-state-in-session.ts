@@ -31,6 +31,7 @@ import { CallSites } from '../../dataflow/fn/call-sites';
 import { F } from '../../search/flowr-search-filters';
 import { RType } from '../../r-bridge/lang-4.x/ast/model/type';
 import { memoize } from '../../util/collections/defaultmap';
+import { AssignmentKind } from '../../dataflow/environments/default-builtin-config/base-operators';
 
 /** Ways per-session code changes process-wide state: `<<-` and `assign` to globals, `assignInNamespace`, setters like `options`, top-level reactive values, cache keys missing session values, and `addResourcePath` */
 export enum ProcessStateChange {
@@ -95,8 +96,10 @@ function restoredOnExit(call: Node, name: BrandedIdentifier, idMap: AstIdMap): b
 
 /** variables bound at the top level to a call of `creators`, by id */
 function topLevelOf(nodes: readonly Node[], idMap: AstIdMap, creators: readonly BrandedIdentifier[]): Map<NodeId, BrandedIdentifier> {
-	return new Map(nodes.flatMap(n => RBinaryOp.is(n) && ['<-', '='].includes(n.operator) && RSymbol.is(n.lhs) && RFunctionCall.isNamed(n.rhs, new Set(creators))
-		&& RNode.strictlyEnclosingFunction(n.info.id, idMap) === undefined ? [[n.lhs.info.id, Identifier.getName(n.lhs.content)] as const] : []));
+	return new Map(nodes.flatMap(n => {
+		const { target, value } = RBinaryOp.assignment(n) ?? {};
+		return RSymbol.is(target) && RFunctionCall.isNamed(value, new Set(creators)) && RNode.strictlyEnclosingFunction(n.info.id, idMap) === undefined ? [[target.info.id, Identifier.getName(target.content)] as const] : [];
+	}));
 }
 
 const fieldName = (access: RAccess<ParentInformation>) => access.access.length === 1 ? accessedFieldName(argValue(access.access[0]), RAccess.isNamed(access)) : undefined;
@@ -254,9 +257,10 @@ export const PROCESS_STATE_IN_SESSION = {
 			}
 		}
 		for(const node of nodes.filter(inSession)) {
-			const symbol = RBinaryOp.is(node) && ['<-', '=', '<<-'].includes(node.operator) && RAccess.is(node.lhs) ? node.lhs.accessed : RFunctionCall.isNamed(node) && node.arguments.length > 0 ? node : undefined;
+			const assigned = RBinaryOp.assignment(node);
+			const symbol = RAccess.is(assigned?.target) ? assigned.target.accessed : RFunctionCall.isNamed(node) && node.arguments.length > 0 ? node : undefined;
 			const variable = symbol && references(symbol, df.graph).map(d => shared.get(d)).find(n => n !== undefined);
-			const target = RBinaryOp.is(node) && (node.operator === '<<-' || node.operator === '->>') ? targetVariable(node.operator === '->>' ? node.rhs : node.lhs) : undefined;
+			const target = assigned?.kind === AssignmentKind.Super ? targetVariable(assigned.target) : undefined;
 			if(variable !== undefined) {
 				add(node, ProcessStateChange.SharedState, variable, `create '${variable}' within the server function, or key it by the session`);
 			} else if(target !== undefined && superAssignmentTarget(node, target, idMap, new Set(), scopes) === 'global') {

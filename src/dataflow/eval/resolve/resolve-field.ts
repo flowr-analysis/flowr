@@ -19,8 +19,6 @@ import type { AstIdMap } from '../../../r-bridge/lang-4.x/ast/model/processing/d
 import { ControlDependency } from '../../info';
 import { ProgramOrder } from '../../internal/program-order';
 
-/** the assignments whose target a definition of a field may be */
-const AssignmentOperators: ReadonlySet<string> = new Set(['<-', '=', '<<-', '->', '->>', ':=']);
 /** The accesses naming a single variable of an environment, whose value {@link resolveAsField} folds. */
 export const FieldOperators = ['$', '[['] as const;
 /** the edges a read of a variable holding an environment, a closure reading it, or a replacement rebinding it, point to it with */
@@ -75,11 +73,8 @@ export function writesTracked(holder: NodeId, graph: DataflowGraph): boolean {
 function partialWrite(def: NodeId, idMap: AstIdMap): boolean {
 	const node = idMap.get(def);
 	const assignment = node === undefined ? undefined : RNode.directParent(node, idMap);
-	if(!RBinaryOp.is(assignment) || !AssignmentOperators.has(assignment.operator)) {
-		return false;
-	}
-	const [target, value] = assignment.operator.startsWith('->') ? [assignment.rhs, assignment.lhs] : [assignment.lhs, assignment.rhs];
-	return value === node && !RSymbol.is(target) && !(RAccess.is(target) && RSymbol.is(target.accessed));
+	const { target, value } = RBinaryOp.assignment(assignment) ?? {};
+	return value !== undefined && value === node && !RSymbol.is(target) && !(RAccess.is(target) && RSymbol.is(target.accessed));
 }
 
 /** What the lookup finds for the calls the walk is in, or for all calls it records, each made once at the top, so nothing a later run writes is missing; `undefined` if one of them may run more than once. */

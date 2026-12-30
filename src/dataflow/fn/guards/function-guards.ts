@@ -318,7 +318,7 @@ function isFormalName(this: void, name: BrandedIdentifier, scope: Scope): boolea
 /** The literal a name is bound to, if the program binds it once and for all, which holds whether or not a read of it is linked to that. */
 function onceBoundLiteral(this: void, name: BrandedIdentifier, scope: Scope, state: GuardState, depth: number): GuardConstant | undefined {
 	const bound = state.bindings.get(name);
-	const value = bound.length === 1 && depth < limits.guardTermDepth ? Dataflow.assignedValueOf(bound[0], state.graph) : undefined;
+	const value = bound.length === 1 && depth < limits.depth ? Dataflow.assignedValueOf(bound[0], state.graph) : undefined;
 	const held = value === undefined ? undefined : nodeOf(value, state);
 	const term = held === undefined ? undefined : termOf(held, scope, state, depth + 1);
 	return term?.kind === 'constant' ? term : undefined;
@@ -367,7 +367,7 @@ function symbolTerm(this: void, node: RNodeWithParent, scope: Scope, state: Guar
 		return name === 'T' ? GuardTerm.True : name === 'F' ? GuardTerm.False : free;
 	}
 	const local = scope.vertex.subflow.graph.has(id);
-	const value = depth < limits.guardTermDepth ? Dataflow.assignedValueOf(id, state.graph) : undefined;
+	const value = depth < limits.depth ? Dataflow.assignedValueOf(id, state.graph) : undefined;
 	const held = value === undefined ? undefined : nodeOf(value, state);
 	const term = held === undefined ? undefined : termOf(held, scope, state, depth + 1);
 	if(local) {
@@ -571,7 +571,7 @@ function valueOfArgument(this: void, argument: NodeId, vertex: DataflowGraphVert
 /** A call of a program's own function as what its single expression says, which is how a predicate like `is_count(x)` is seen through. */
 function inlined(this: void, id: NodeId, vertex: DataflowGraphVertexFunctionCall, scope: Scope, state: GuardState, depth: number): GuardTerm | undefined {
 	const target = soleCallee(id, state);
-	const callee = target === undefined || depth >= limits.guardTermDepth ? undefined : scopeOf(target, state);
+	const callee = target === undefined || depth >= limits.depth ? undefined : scopeOf(target, state);
 	const single = callee === undefined ? undefined : singleExpression(callee.definition, state);
 	/* a generic hands over to whichever method it dispatches to, what it says itself is no value of the call */
 	const body = single !== undefined && RFunctionCall.isNamed(single) && Identifier.getName(single.functionName.content) === GuardFn.UseMethod ? undefined : single;
@@ -700,7 +700,7 @@ function addClause(this: void, run: Run, path: Path, condition: GuardTerm, at: N
 	const all = GuardTerm.anyOf(path.map(step => step.fails).concat(condition));
 	const under = path.map(step => step.holds).filter(holds => !GuardTerm.isTrue(holds));
 	for(const requires of GuardTerm.conjuncts(all)) {
-		if(GuardTerm.isTrue(requires) || (extra.via !== undefined && GuardTerm.isLargerThan(requires, limits.guardInheritedSize)) || asksNothingOfCalls(requires, run.state)) {
+		if(GuardTerm.isTrue(requires) || (extra.via !== undefined && GuardTerm.isLargerThan(requires, limits.alternatives)) || asksNothingOfCalls(requires, run.state)) {
 			continue;
 		}
 		const rendered = GuardTerm.render(requires);
@@ -1203,7 +1203,7 @@ function dispatchBinding(this: void, from: Scope, to: Scope, changed: ReadonlySe
 
 /** What holds whichever of the methods ran, given the clauses of each: one clause of each as alternatives, or, as those grow fast, the clauses all of them share. */
 function joined(this: void, of: readonly (readonly GuardClause[])[]): readonly GuardClause[] {
-	if(of.reduce((n, clauses) => n * clauses.length, 1) <= limits.guardAlternatives) {
+	if(of.reduce((n, clauses) => n * clauses.length, 1) <= limits.alternatives) {
 		return of.slice(1).reduce((acc, clauses) => acc.flatMap(a => clauses.map(c => ({ ...a, requires: GuardTerm.any(a.requires, c.requires), pure: a.pure && c.pure }))), of[0]);
 	}
 	const shared = of.slice(1).map(clauses => new Set(clauses.map(c => GuardTerm.render(c.requires))));
@@ -1231,7 +1231,7 @@ function addMethodContracts(this: void, methods: readonly NodeId[], bindingOfMet
 
 /** The calls through which a callee of the current function runs, the innermost first. */
 function viaCall(this: void, call: NodeId, run: Run): NodeId[] {
-	return [call, ...run.via].slice(0, limits.dispatchContextDepth);
+	return [call, ...run.via].slice(0, limits.depth);
 }
 
 /**
@@ -1918,7 +1918,7 @@ function contractOf(this: void, id: NodeId, state: GuardState, via: readonly Nod
 		state.rests = Math.min(state.rests, state.partial.get(key) ?? Infinity);
 		return known;
 	}
-	const scope = state.depth > limits.guardCalleeDepth ? undefined : scopeOf(id, state);
+	const scope = state.depth > limits.depth ? undefined : scopeOf(id, state);
 	/* a default returning from the function, as `y = return(1)`, does so wherever the formal is first read */
 	if(scope === undefined || mayReturnOnExit(scope.definition) || scope.definition.parameters.some(p => p.defaultValue !== undefined && hasSymbol(p.defaultValue, GuardFn.Return))) {
 		return NoContract;

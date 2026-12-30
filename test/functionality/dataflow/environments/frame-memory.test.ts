@@ -21,8 +21,8 @@ describe('limits of the solver', { sequential: true }, () => {
 		assert.strictEqual(forksIntoOverlay(), overlays);
 	});
 
-	test.each([[0, true], [1, false], [undefined, false]])('solver.limits.codeStrings of %s', async(codeStrings, unknown) => {
-		const analyzer = await new FlowrAnalyzerBuilder().setEngine('tree-sitter').setConfig(FlowrConfig.setInConfig(FlowrConfig.default(), 'solver.limits', { codeStrings })).build();
+	test.each([[0, true], [1, false], [undefined, false]])('solver.limits.alternatives of %s', async(alternatives, unknown) => {
+		const analyzer = await new FlowrAnalyzerBuilder().setEngine('tree-sitter').setConfig(FlowrConfig.setInConfig(FlowrConfig.default(), 'solver.limits', { alternatives })).build();
 		analyzer.addRequest(requestFromInput('eval(parse(text = "x <- 1"))'));
 		assert.strictEqual((await analyzer.dataflow()).graph.unknownSideEffects.size > 0, unknown);
 	});

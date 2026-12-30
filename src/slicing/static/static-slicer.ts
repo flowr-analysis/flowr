@@ -592,7 +592,7 @@ function writesWithinCallees(seeds: Iterable<NodeId>, graph: DataflowGraph, call
 	for(let next = calls.pop(); next !== undefined; next = calls.pop()) {
 		const [call, via] = next;
 		const ruledOut = ruledOutVia((graph.getVertex(call) as Partial<DataflowGraphVertexFunctionCall> | undefined)?.ruledOutAt, via);
-		const chain = [call, ...via].slice(0, limits.dispatchContextDepth);
+		const chain = [call, ...via].slice(0, limits.depth);
 		const callees = calleesOf(call).filter(t => !ruledOut.includes(t) && (via.length > 0 || ruledOutHere?.has(t) !== true));
 		/* a function runs the exit hooks it keeps (its definition calls them), and prints what they print */
 		for(const target of [...callees, ...callees.flatMap(calleesOf)]) {

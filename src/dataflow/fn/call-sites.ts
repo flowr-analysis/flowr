@@ -89,7 +89,7 @@ export const CallSites = {
 			const id = at.info.id;
 			if(seen.has(id) || answers.get(id) === false) {
 				continue;
-			} else if(seen.size >= limits.callSiteReads || answers.get(id)) {
+			} else if(seen.size >= limits.steps || answers.get(id)) {
 				return answer(true);
 			}
 			seen.add(id);
@@ -187,7 +187,7 @@ export const CallSites = {
 			const arg = list[at] as Exclude<Arg, typeof EmptyArgument>;
 			const [definition, index] = parameterAt<Info>(arg.value?.info.id ?? -1, graph) as [RFunctionDefinition<Info & ParentInformation>, number];
 			const own = sites.filter(s => s.definition === definition);
-			const callers = own.length > 0 ? own : depth >= limits.callSiteDepth ? undefined : CallSites.callersOf(definition, graph, ctx)?.map(call => ({ call, definition }) as CallSite<Info>);
+			const callers = own.length > 0 ? own : depth >= limits.depth ? undefined : CallSites.callersOf(definition, graph, ctx)?.map(call => ({ call, definition }) as CallSite<Info>);
 			if(callers === undefined) {
 				work.push([list, depth, new Set([...kept, arg])]);
 				continue;
@@ -201,7 +201,7 @@ export const CallSites = {
 					work.push([next, depth + 1, new Set([...kept, arg, ...again])]);
 				}
 			}
-			if(done.length + work.length > limits.callSiteContexts) {
+			if(done.length + work.length > limits.alternatives) {
 				return [[...args]];
 			}
 		}

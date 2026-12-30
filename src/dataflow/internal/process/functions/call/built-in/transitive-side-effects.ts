@@ -760,7 +760,7 @@ export class PromiseOrder {
 				&& (this.assigns(a, name, BuiltInProcName.Assignment) || this.assigns(a, name, BuiltInProcName.SuperAssignment))));
 		}
 		const inner = this.callOf(statement);
-		const callee = inner === undefined || depth >= limits.promiseHandOn ? undefined : this.topLevelTarget(inner);
+		const callee = inner === undefined || depth >= limits.depth ? undefined : this.topLevelTarget(inner);
 		if(inner === undefined || callee === undefined) {
 			return false;
 		}
@@ -787,7 +787,7 @@ export class PromiseOrder {
 			}
 			/* `g(a)`: the promise is handed on, and `g` decides when it is forced */
 			const inner = this.callOf(statements[at]);
-			const callee = inner === undefined || depth >= limits.promiseHandOn ? undefined : this.topLevelTarget(inner);
+			const callee = inner === undefined || depth >= limits.depth ? undefined : this.topLevelTarget(inner);
 			const argument = this.idMap.get(read)?.info.parent;
 			const handed = argument === undefined ? undefined : this.idMap.get(argument);
 			if(inner === undefined || callee === undefined || !RArgument.is(handed) || handed.info.parent !== inner) {

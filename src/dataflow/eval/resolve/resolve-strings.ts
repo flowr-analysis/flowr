@@ -272,7 +272,7 @@ function foldAcrossValues(this: void, node: RNamedFunctionCall<ParentInformation
 	}
 	const longest = Math.max(1, ...options.values().map(o => Math.max(...o.map(v => v.length))));
 	const collapse = longest === 1 ? null : collapseOf(node, args);
-	if(collapse === undefined || options.values().reduce((n, o) => n * o.length, longest) > limits.foldedStrings) {
+	if(collapse === undefined || options.values().reduce((n, o) => n * o.length, longest) > limits.alternatives) {
 		return undefined;
 	}
 	const keys = [...options.keys()];

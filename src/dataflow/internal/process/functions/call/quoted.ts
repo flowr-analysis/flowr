@@ -278,13 +278,13 @@ function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names
 	const holders = new Set([formula]);
 	const runs = new Set<NodeId>();
 	for(const [by, holder, edge] of Dataflow.usesOfValue(graph, holders)) {
-		if(holders.size > limits.formulaHolders) {
+		if(holders.size > limits.steps) {
 			break;
 		} else if(holder !== formula && DfEdge.includesType(edge, EdgeType.Argument) && DfgVertex.isFunctionCall(graph.getVertex(by))) {
 			runs.add(by);
 		}
 	}
-	const anywhere = holders.size > limits.formulaHolders;
+	const anywhere = holders.size > limits.steps;
 	const cfg = anywhere || runs.size > 0 ? controlFlow() : undefined;
 	if(cfg === undefined) {
 		return;

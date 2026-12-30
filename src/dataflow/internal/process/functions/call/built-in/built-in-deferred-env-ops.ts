@@ -381,7 +381,7 @@ interface ExpressionInRun {
 /** What `id` has its value from, following the variables of the functions run and what their calls hand over. */
 function sourceIn(id: NodeId, run: Run | undefined, { graph, idMap }: Pick<Run, 'graph' | 'idMap'>, depth = 0): ExpressionInRun | undefined {
 	const node = idMap.get(id);
-	if(node === undefined || depth > limits.objectDepth) {
+	if(node === undefined || depth > limits.depth) {
 		return undefined;
 	} else if(!RSymbol.is(node)) {
 		const returned = RFunctionCall.is(node) || RAccess.is(node) ? [] : Dataflow.targetsOf(graph, id, EdgeType.Returns);
@@ -401,7 +401,7 @@ function sourceIn(id: NodeId, run: Run | undefined, { graph, idMap }: Pick<Run, 
 
 /** The variables holding the environment `id` names in the function `run`, as `environment` knows them at the call being linked. */
 function environmentsAt(id: NodeId, run: Run | undefined, ast: Pick<Run, 'graph' | 'idMap'>, environment: REnvironmentInformation, depth = 0): readonly EnvHolderDefinition[] | undefined {
-	const source = depth > limits.objectDepth ? undefined : sourceIn(id, run, ast);
+	const source = depth > limits.depth ? undefined : sourceIn(id, run, ast);
 	if(source === undefined) {
 		return undefined;
 	} else if(RSymbol.is(source.node)) {

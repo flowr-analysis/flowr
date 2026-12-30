@@ -90,11 +90,11 @@ describe('Graph views', () => {
 			graph.removeEdgeType(0, 9, EdgeType.Calls);
 			graph.addEdge(2, 9, EdgeType.Calls);
 			assert.sameMembers([...callers.of(9, 5)], [1, 2], 'it starts over once a call is gone');
-			for(let write = 10; write < limits.pairsOfUses / 2; write++) {
+			for(let write = 10; write < limits.steps / 2; write++) {
 				callers.of(9, write);
 			}
 			assert.isUndefined(callers.standInFor(9, 5));
-			for(let write = 0; write <= limits.pairsOfUses; write++) {
+			for(let write = 0; write <= limits.steps; write++) {
 				callers.of(9, -write);
 			}
 			assert.strictEqual(callers.standInFor(9, 5)?.write, 5, 'with too many pairs, the next to ask stands in');

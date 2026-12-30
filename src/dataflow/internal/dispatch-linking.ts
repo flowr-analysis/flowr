@@ -201,12 +201,12 @@ export class DispatchNarrower {
 	/** Per call of the function holding the dispatch `call`, how `decide` narrows the dispatch for the classes the context of that call gives, and where that leaves more than one of `targets` beyond what `shared` rules out for every call, per call of the function holding that call in turn, up to a few calls deep. */
 	public perCall(call: NodeId, targets: ReadonlySet<NodeId>, shared: NarrowedDispatch | undefined, decide: (info: ClassFlowInfo) => NarrowedDispatch | undefined): DispatchContext[] | undefined {
 		const methods = [...targets].filter(t => DfgVertex.isFunctionDefinition(this.graph.getVertex(t)) && !shared?.excluded.has(t));
-		return methods.length < 2 ? undefined : this.contextsOf(call, new Map(), methods, decide, { left: limits.dispatchContexts });
+		return methods.length < 2 ? undefined : this.contextsOf(call, new Map(), methods, decide, { left: limits.alternatives });
 	}
 
 	private contextsOf(inner: NodeId, context: CallContext, methods: readonly NodeId[], decide: (info: ClassFlowInfo) => NarrowedDispatch | undefined, budget: { left: number }): DispatchContext[] | undefined {
 		const fn = this.graph.isRoot(inner) ? undefined : RNode.strictlyEnclosingFunction(inner, this.info.idMap);
-		const callers = fn === undefined || context.has(fn) || context.size >= limits.dispatchContextDepth ? [] : Dataflow.sourcesOf(this.graph, fn, EdgeType.Calls);
+		const callers = fn === undefined || context.has(fn) || context.size >= limits.depth ? [] : Dataflow.sourcesOf(this.graph, fn, EdgeType.Calls);
 		if(fn === undefined || callers.length === 0 || callers.length > budget.left || !calledByNameOnly(fn, callers, this.graph)) {
 			return undefined;
 		}
@@ -245,7 +245,7 @@ export function runsOnlyAfter(call: NodeId, statement: RNode<ParentInformation>,
 	if(at !== undefined) {
 		return ProgramOrder.offset(call, statement, graph) > 0;
 	}
-	const fn = depth >= limits.orderDepth || graph.isRoot(call) || graph.idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(call, graph.idMap);
+	const fn = depth >= limits.depth || graph.isRoot(call) || graph.idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(call, graph.idMap);
 	const callers = fn === undefined ? [] : Dataflow.sourcesOf(graph, fn, EdgeType.Calls);
 	return fn !== undefined && callers.length > 0 && calledByNameOnly(fn, callers, graph) && callers.every(c => runsOnlyAfter(c, statement, graph, depth + 1));
 }

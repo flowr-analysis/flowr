@@ -252,7 +252,7 @@ function forwardedArguments(args: readonly FunctionArgument[], graph: DataflowGr
 			return undefined;
 		}
 		lists = lists.flatMap(l => options.map(o => [...l, ...o]));
-		if(lists.length > limits.dotsExpansions) {
+		if(lists.length > limits.alternatives) {
 			return undefined;
 		}
 	}
@@ -288,7 +288,7 @@ function handedToDots(dots: NodeId, graph: DataflowGraph, seen: Set<NodeId>): Fu
 	} finally {
 		seen.delete(dots);
 	}
-	return callers.length === 0 || lists.length > limits.dotsExpansions ? undefined : lists;
+	return callers.length === 0 || lists.length > limits.alternatives ? undefined : lists;
 }
 
 /** The reads of the dots parameter `dots` per position they read (`..2`, `...elt(2)`), `undefined` unless the body reads the dots by position only. */

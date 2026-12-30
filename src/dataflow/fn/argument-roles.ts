@@ -39,7 +39,7 @@ export interface ArgumentRolesOptions {
 	readonly ctx?:      ReadOnlyFlowrAnalyzerContext
 	/** the native routines of the analyzed package, which flowR cannot read off its compiled code itself */
 	readonly natives?:  readonly SigNativeRoutineInfo[]
-	/** how far a value is followed back through names and calls (default `limits.argumentRoleDepth`) */
+	/** how far a value is followed back through names and calls (default `limits.depth`) */
 	readonly maxDepth?: number
 }
 
@@ -77,7 +77,7 @@ interface RoleState extends LookupState {
 	readonly sameValue:  Map<NodeId, readonly [branches: readonly NodeId[], steps: readonly NodeId[]]>
 }
 
-function roleStateOf(graph: DataflowGraph, { ctx, maxDepth = limits.argumentRoleDepth }: ArgumentRolesOptions): RoleState {
+function roleStateOf(graph: DataflowGraph, { ctx, maxDepth = limits.depth }: ArgumentRolesOptions): RoleState {
 	return { graph, info: builtInLookup(ctx), maxDepth, args: new Map(), identities: new Map(), sameValue: new Map() };
 }
 

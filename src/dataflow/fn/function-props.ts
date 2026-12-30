@@ -164,7 +164,7 @@ function yieldsInvisibly(node: NodeId, state: LookupState, depth = 0): boolean {
 	if(DfgVertex.isFunctionCall(vertex) && ((state.info(vertex.name)?.props ?? 0) & CallProp.Invisible) !== 0) {
 		return true;
 	}
-	if(depth >= limits.resultDepth) {
+	if(depth >= limits.depth) {
 		return false;
 	}
 	/* a block hands back its last expression and `return(x)` what it was given, so what they yield decides */

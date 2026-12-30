@@ -523,7 +523,7 @@ class LoopRuns {
 		if(RForLoop.is(node) && !this.cutShort(node.body)) {
 			const values = valueSetGuard(resolveIdToValue(node.vector.info.id, { ...this.info, blocked: new Set(this.info.blocked) }))?.elements;
 			const sequence = values?.length === 1 ? values[0] : undefined;
-			runs = sequence?.type === 'vector' && isValue(sequence.elements) && sequence.elements.length <= limits.unrolledRuns && sequence.elements.every(isValue) ? sequence.elements : undefined;
+			runs = sequence?.type === 'vector' && isValue(sequence.elements) && sequence.elements.length <= limits.alternatives && sequence.elements.every(isValue) ? sequence.elements : undefined;
 		} else if(RWhileLoop.is(node) && !this.cutShort(node.body)) {
 			runs = this.runsUntil(node.condition.info.id, loop, false);
 			runs = runs === undefined ? undefined : runs - 1;
@@ -537,7 +537,7 @@ class LoopRuns {
 
 	/** The first run of the loop whose check of `condition` surely ends it, as the check is `exitsWhen`: that of a `while` comes before the body of the run and sees what the run before left behind, that of a `repeat` at the end of the body. */
 	private runsUntil(condition: NodeId, loop: NodeId, exitsWhen: boolean): number | undefined {
-		for(let k = 1; k <= limits.unrolledRuns + 1; k++) {
+		for(let k = 1; k <= limits.alternatives + 1; k++) {
 			const values = valueSetGuard(resolveIdToValue(condition, { ...this.info, blocked: new Set(this.info.blocked), iterations: [{ loop, k }] }))?.elements;
 			const truth = values?.length === 1 ? RValue.truthOf(values[0]) : undefined;
 			if(truth === undefined) {
@@ -828,7 +828,7 @@ function framesIntoReturn(call: NodeId, target: NodeId, edges: ReadonlyMap<NodeI
 	}
 	const fn = RNode.strictlyEnclosingFunction(target, idMap);
 	if(fn !== undefined && edges.get(fn) !== undefined && DfEdge.includesType(edges.get(fn) as DfEdge, EdgeType.Calls)) {
-		return frames.length >= limits.valueFrames || frames.some(f => f.fn === fn) ? [] : [...frames, { fn, call, runs }];
+		return frames.length >= limits.depth || frames.some(f => f.fn === fn) ? [] : [...frames, { fn, call, runs }];
 	}
 	return fn === RNode.strictlyEnclosingFunction(call, idMap) ? frames : [];
 }

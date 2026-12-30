@@ -156,7 +156,7 @@ export const InspectFunctionQueryDefinition = {
 		filter:   FunctionFilterSchema,
 		formals:  Joi.array().items(Joi.string()).min(1).optional().description('For `props` and `guards`, keep only what is said about the formals written as one of these names.'),
 		natives:  Joi.array().items(Joi.object().unknown()).optional().description('For `props` and `guards`, the native routines of the analyzed package (as the signature database records them), whose purity, concurrency, and contracts the calls to them inherit.'),
-		maxDepth: Joi.number().integer().min(1).optional().description(`For \`props\`, how far a value is followed back through names and calls when deciding what a formal stands for (default ${DataflowLimits.argumentRoleDepth[0]}).`),
+		maxDepth: Joi.number().integer().min(1).optional().description(`For \`props\`, how far a value is followed back through names and calls when deciding what a formal stands for (default ${DataflowLimits.depth[0]}).`),
 		only:     Joi.string().valid('arguments', 'function').optional().description('For `props`, infer only what the formals do, or only what the function itself does; both are inferred when this is left out.'),
 		props:    Joi.array().items(Joi.string().valid(...[...enumMembers(ArgProp), ...enumMembers(CallProp)].map(([name]) => name), ...Object.keys(SemanticCallTag))).min(1).optional().description('For `props`, keep only these properties, named as the ArgProp/CallProp/SemanticCallTag members they are.'),
 		kind:     Joi.string().valid('explicit', 'implicit').optional().description('For `guards`, keep only the conditions the function checks itself, or only those R checks for it.'),

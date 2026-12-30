@@ -221,7 +221,7 @@ function strictnessStateOf(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerConte
 			equals:    sameStrictness,
 			/* a cycle starts out assuming every parameter is forced: a run that keeps recursing never returns, so that claims nothing */
 			initial:   id => uniform(parametersOf(id, graph), Ternary.Always),
-			rounds:    limits.strictnessRounds,
+			rounds:    limits.depth,
 			exhausted: id => uniform(parametersOf(id, graph), Ternary.Maybe)
 		})
 	};

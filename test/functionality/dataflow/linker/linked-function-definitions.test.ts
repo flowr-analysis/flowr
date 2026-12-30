@@ -83,7 +83,7 @@ example <- ggp("example", a,
 	});
 
 	describe('while linking changes the graph', () => {
-		/** a chain of aliases of the first of two functions, with more steps than `solver.limits.contextSensitiveSteps`, a walk gives up on telling calls apart */
+		/** a chain of aliases of the first of two functions, with more steps than `solver.limits.alternatives`, a walk gives up on telling calls apart */
 		async function chain(length = 20, config = FlowrConfig.default()) {
 			const a = await analyze(ts, `f1 <- function() 1\ng <- function() 2\nw <- 3\n${Array.from({ length }, (_, i) => `f${i + 2} <- f${i + 1}`).join('\n')}`, { config });
 			const graph = (await a.dataflow()).graph;
@@ -102,7 +102,7 @@ example <- ggp("example", a,
 			});
 		});
 		it('shared walks find the same once they may keep no more', async() => {
-			const { graph, id } = await chain(200, FlowrConfig.setInConfig(FlowrConfig.default(), 'solver.limits', { sharedWalkStates: 10 }));
+			const { graph, id } = await chain(200, FlowrConfig.setInConfig(FlowrConfig.default(), 'solver.limits', { states: 10 }));
 			assert.deepStrictEqual(Array.from(sharedFunctionWalks(graph).resolve(new Set([id('203@f201')]))[0], l => l.id), [id('1@function')]);
 		});
 		it('a walk is done anew once something it visited changes', async() => {

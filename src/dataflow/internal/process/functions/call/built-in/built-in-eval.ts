@@ -365,5 +365,5 @@ function namesSpelledBy<OtherInfo>(code: RNode<OtherInfo & ParentInformation>, d
 /** The strings the node may hold, those of a vector included, `undefined` if they are not known or too many. */
 function stringsOf<OtherInfo>(val: RNode<ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): string[] | undefined {
 	const strings = uniqueArray(val && NodeValue.stringsOf(val.info.id, data) || []);
-	return strings.length > 0 && strings.length <= limits.codeStrings ? strings : undefined;
+	return strings.length > 0 && strings.length <= limits.alternatives ? strings : undefined;
 }

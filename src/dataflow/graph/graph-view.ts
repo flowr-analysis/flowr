@@ -118,9 +118,9 @@ export class NewCallers implements GraphView {
 		return known === 0 ? callers.slice() : callers.slice(known);
 	}
 
-	/** What stands in for the calls of `fn`, which is `write` itself from the first time that all pairs of a call and a write asking for it are more than `limits.pairsOfUses`. */
+	/** What stands in for the calls of `fn`, which is `write` itself from the first time that all pairs of a call and a write asking for it are more than `limits.steps`. */
 	public standInFor(fn: NodeId, write: NodeId): StandIn | undefined {
-		if(!this.standIns.has(fn) && this.told.get(fn).size * this.callersOf(fn).length > limits.pairsOfUses) {
+		if(!this.standIns.has(fn) && this.told.get(fn).size * this.callersOf(fn).length > limits.steps) {
 			this.standIns.set(fn, { write });
 		}
 		return this.standIns.get(fn);

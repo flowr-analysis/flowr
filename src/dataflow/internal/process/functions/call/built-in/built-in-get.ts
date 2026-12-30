@@ -112,7 +112,7 @@ export function linkComputedLookup(graph: DataflowGraph, vertex: DataflowGraphVe
 			graph.addEdge(vertex.id, def, EdgeType.Reads);
 		}
 		const runs = returns && isCalled(vertex.id, graph, environment) ? seen.filter(def => Dataflow.valueSources(def, graph)?.some(o => DfgVertex.isFunctionDefinition(graph.getVertex(o)))) : [];
-		if(runs.length <= limits.functionsOfUnknownName) {
+		if(runs.length <= limits.alternatives) {
 			for(const def of runs) {
 				graph.addEdge(vertex.id, def, EdgeType.Returns);
 			}

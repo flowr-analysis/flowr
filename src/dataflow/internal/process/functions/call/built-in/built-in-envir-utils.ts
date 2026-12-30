@@ -559,7 +559,7 @@ class SharedObjects {
 	constructor(private readonly environment: REnvironmentInformation, private readonly graph: DataflowGraph) {}
 
 	public of(node: RNode<ParentInformation> | undefined, depth = 0): NodeId[] {
-		if(node === undefined || depth > limits.objectDepth) {
+		if(node === undefined || depth > limits.depth) {
 			return [];
 		} else if(RSymbol.is(node)) {
 			return this.definitions(node.content).flatMap(d => this.boundTo(d, depth + 1));
@@ -589,7 +589,7 @@ class SharedObjects {
 	}
 
 	private elementsOf(def: InGraphIdentifierDefinition, depth = 0): readonly RArgument<ParentInformation>[] {
-		return depth > limits.objectDepth ? [] : valuesBoundBy(def.nodeId, def.value, this.graph)
+		return depth > limits.depth ? [] : valuesBoundBy(def.nodeId, def.value, this.graph)
 			.flatMap(v => RSymbol.is(v) ? this.definitions(v.content).flatMap(d => this.elementsOf(d, depth + 1)) : RFunctionCall.isNamed(v, 'list') && Resolve.isBuiltIn(v.functionName.content, this.environment, ReferenceType.Function) ? v.arguments : []).filter(a => a !== EmptyArgument);
 	}
 }

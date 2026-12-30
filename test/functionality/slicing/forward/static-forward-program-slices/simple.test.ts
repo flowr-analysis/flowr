@@ -1,5 +1,7 @@
 import { assertSlicedF, assumeLoadedPackages, withShell } from '../../../_helper/shell';
 import { describe } from 'vitest';
+import { FlowrConfig } from '../../../../../src/config';
+import { DefaultLimits, type DataflowLimitValues } from '../../../../../src/dataflow/limits';
 import { label } from '../../../_helper/label';
 import { BuiltInOperators } from '../../../../../src/dataflow/environments/default-builtin-config/base-operators';
 
@@ -259,6 +261,19 @@ plot(b$v)`;
 		for(const assignment of ['v[[x]] <- 3', 'v[2] <- x', 'v$u[2] <- x', 'x -> v$n', 'v$n <- v$n + x']) {
 			assertSlicedF(label(assignment, ['name-normal', 'replacement-functions']),
 				shell, `x <- 1\nv <- list()\n${assignment}`, ['1@x'], `x <- 1\n${assignment}`);
+		}
+	});
+
+	describe('Past any limit, the slice misses nothing', () => {
+		for(const limit of [undefined, ...Object.keys(DefaultLimits) as (keyof DataflowLimitValues)[]]) {
+			const flowrConfig = FlowrConfig.setInConfig(FlowrConfig.default(), 'solver.limits', limit === undefined ? {} : { [limit]: 1 });
+			/* `u` is made by a package, so it may write into the environment it is handed */
+			assertSlicedF(label(`package function writing an environment, ${limit}`, ['name-normal', 'function-calls']),
+				shell, 'library(inline)\nu <- cfunction(body = "x")\ne <- new.env()\nu(e)\nprint(e$x)', ['4@u'], 'u(e)\nprint(e$x)', { flowrConfig });
+			assertSlicedF(label(`calls writing in turn, ${limit}`, ['name-normal', 'function-calls']),
+				shell, 'e <- mk()\nf(e)\nprint(e)\ng(e)\nprint(e)', ['2@f'], 'f(e)\nprint(e)\ng(e)\nprint(e)', { flowrConfig });
+			assertSlicedF(label(`calls after a read, ${limit}`, ['name-normal', 'function-calls']),
+				shell, 'e <- mk()\nf(e)\nprint(e)\ng(e)\nprint(e)', ['4@g'], 'g(e)\nprint(e)', { flowrConfig });
 		}
 	});
 }));

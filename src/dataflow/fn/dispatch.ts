@@ -58,7 +58,7 @@ export function classesOfValue(id: NodeId, info: ClassFlowInfo): readonly ValueC
 		if(seen.has(at)) {
 			continue;
 		}
-		if(seen.size >= limits.classProducers) {
+		if(seen.size >= limits.alternatives) {
 			return undefined;
 		}
 		seen.add(at);
@@ -488,7 +488,7 @@ export function s4ActualClasses(bound: readonly (NodeId | undefined)[], info: Cl
 			return undefined;
 		}
 		tuples = tuples.flatMap(t => uniqueArray(classes as ClassName[]).map(c => [...t, c]));
-		if(tuples.length > limits.classProducers) {
+		if(tuples.length > limits.alternatives) {
 			return undefined;
 		}
 	}

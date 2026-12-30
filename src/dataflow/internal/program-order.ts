@@ -1,8 +1,8 @@
-import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { ControlDependency } from '../info';
-import type { DataflowGraph } from '../graph/graph';
+import type { DataflowGraph, PendingEdges } from '../graph/graph';
 import { DfEdge, EdgeType } from '../graph/edge';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
@@ -68,6 +68,28 @@ export const ProgramOrder = {
 		const at = statementOf(idMap.get(id));
 		const made = statementOf(idMap.get(definition));
 		return at !== undefined && made !== undefined && made.info.index > at.info.index;
+	},
+	/**
+	 * Links each of the `readers` to the `writes` it sees without an edge per pair: it reads the last one it may see, and each write reads the one before.
+	 * What may run at any time and what runs in order each have a last one, so a reader always directly reads the latest of both.
+	 * It never directly reads what `sees` rules out, and the order of the writes only tells how much more than it sees it reaches, so it misses none.
+	 */
+	linkInOrder(this: void, readers: Iterable<NodeId>, writes: Iterable<NodeId>, sees: (reader: NodeId, write: NodeId) => boolean, graph: DataflowGraph, edges: PendingEdges): void {
+		const chains = Map.groupBy(writes, w => ProgramOrder.runsWithin(w, graph) !== undefined).values().toArray();
+		for(const chain of chains) {
+			chain.sort((a, b) => statementsAfter(a, ProgramOrder.runsWithin(b, graph), graph) || NodeId.compare(a, b));
+			for(let i = 1; i < chain.length; i++) {
+				edges.add(chain[i], chain[i - 1], EdgeType.Reads);
+			}
+		}
+		for(const reader of readers) {
+			for(const chain of chains) {
+				const last = chain.findLast(write => write !== reader && sees(reader, write));
+				if(last !== undefined) {
+					edges.add(reader, last, EdgeType.Reads);
+				}
+			}
+		}
 	},
 	/** For code the program runs once after `statement`, which surely makes the definition `write`: what that code reads no longer sees the definitions made before `statement`. */
 	replaceEarlier(this: void, write: NodeId, statement: RNode<ParentInformation>, graph: DataflowGraph, readsEarlier: boolean): void {

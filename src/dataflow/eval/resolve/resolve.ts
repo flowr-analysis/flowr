@@ -275,7 +275,7 @@ export function resolveAsSeq(args: BuiltInEvalHandlerArgs): ValueVector<Lift<Val
 function createNumberSequence(start: RNumberValue, end: RNumberValue): RNumberValue[] | undefined {
 	if(!Number.isFinite(start.num) || !Number.isFinite(end.num)) {
 		return undefined;
-	} else if(Math.floor(Math.abs(end.num - start.num)) + 1 > limits.sequenceLength) {
+	} else if(Math.floor(Math.abs(end.num - start.num)) + 1 > limits.steps) {
 		return undefined;
 	}
 	const step = start.num <= end.num ? 1 : -1;

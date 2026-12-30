@@ -108,7 +108,7 @@ const InstanceEdges = EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOn
 function instanceDefinitions(receiver: NodeId, graph: DataflowGraph, idMap: AstIdMap, seen: Set<NodeId>): readonly NodeId[] {
 	const definitions: NodeId[] = [];
 	const todo = [receiver];
-	for(let id = todo.pop(); id !== undefined && seen.size < limits.instanceFlow; id = todo.pop()) {
+	for(let id = todo.pop(); id !== undefined; id = todo.pop()) {
 		if(seen.has(id)) {
 			continue;
 		}
@@ -649,28 +649,33 @@ function maySeeWrite(read: EnvironmentUse, write: EnvironmentUse, graph: Dataflo
 	return read.id !== write.id && !tracked && mayMeet && !ProgramOrder.runsBefore(read.id, write.id, graph);
 }
 
-/** Links the reads to the writes they may see and hands back these writes; many pairs share the first write instead, see `limits.pairsOfUses`. */
-function linkReadsToWrites(reads: ReadonlyMap<NodeId, EnvironmentUse>, writes: ReadonlyMap<NodeId, EnvironmentUse>, edges: PendingEdges, maySee: (read: EnvironmentUse, write: EnvironmentUse) => boolean): Set<NodeId> {
+/** The field each use is of, `undefined` for one that may be of any. */
+function byField(uses: Iterable<EnvironmentUse>): Map<string | undefined, EnvironmentUse[]> {
+	return Map.groupBy(uses, ({ fields }) => fields.length === 1 ? fields[0] : undefined);
+}
+
+/** Links the reads to the writes they may see and hands back these writes, in program order if there are more pairs than `limits.alternatives`. */
+function linkReadsToWrites(reads: ReadonlyMap<NodeId, EnvironmentUse>, writes: ReadonlyMap<NodeId, EnvironmentUse>, edges: PendingEdges, graph: DataflowGraph, idMap: AstIdMap): Set<NodeId> {
 	const seen = new Set<NodeId>();
-	const link = (from: NodeId, to: NodeId) => {
-		if(from !== to) {
-			edges.add(from, to, EdgeType.Reads);
-			seen.add(to);
-		}
-	};
-	const [shared] = writes.values();
-	if(reads.size * writes.size > limits.pairsOfUses) {
-		for(const read of reads.values()) {
-			link(read.id, shared.id);
-		}
+	if(reads.size * writes.size <= limits.alternatives) {
 		for(const write of writes.values()) {
-			link(shared.id, write.id);
+			for(const read of reads.values().filter(read => maySeeWrite(read, write, graph, idMap))) {
+				edges.add(read.id, write.id, EdgeType.Reads);
+				seen.add(write.id);
+			}
 		}
 		return seen;
 	}
-	for(const write of writes.values()) {
-		for(const read of reads.values().filter(read => maySee(read, write))) {
-			link(read.id, write.id);
+	const readsOf = byField(reads.values());
+	const writesOf = byField(writes.values());
+	/* a read of any field looks at the writes of each */
+	const perField = (readsOf.get(undefined)?.length ?? 0) * writesOf.size <= limits.steps;
+	for(const [field, written] of perField ? writesOf : [[undefined, Array.from(writes.values())] as const]) {
+		const readers = field === undefined ? reads.values() : [...readsOf.get(field) ?? [], ...readsOf.get(undefined) ?? []];
+		const ids = new Set(written.map(w => w.id));
+		ProgramOrder.linkInOrder(new Set(Iterator.from(readers).map(r => r.id)), ids, (read, write) => !ProgramOrder.runsBefore(read, write, graph), graph, edges);
+		for(const id of ids) {
+			seen.add(id);
 		}
 	}
 	return seen;
@@ -732,7 +737,7 @@ export function linkUsesOfHeldEnvironments(graph: DataflowGraph): void {
 				}
 			}
 		}
-		for(const w of linkReadsToWrites(reads, writes, edges, (read, write) => maySeeWrite(read, write, graph, idMap))) {
+		for(const w of linkReadsToWrites(reads, writes, edges, graph, idMap)) {
 			seenWrites.add(w);
 		}
 	}
@@ -1054,7 +1059,7 @@ export function getAllLinkedFunctionDefinitions(functionDefinitionReadIds: Reado
 		const { state, call } = potential.pop() as StateInCall;
 		if(covered.has(state)) {
 			continue;
-		} else if(steps >= limits.contextSensitiveSteps) {
+		} else if(steps >= limits.alternatives) {
 			covered.add(state);
 			const further = walks.endsFrom(state);
 			if(addAnew(reached, further)) {
@@ -1574,7 +1579,7 @@ export class LinkedFunctionResolver {
 	/** The states the walk goes on to from `state`, none for a built-in or function definition it ends at. */
 	private expand(state: number): readonly number[] {
 		const [id, viaAccess, call, region] = this.states[state];
-		if(this.states.length > limits.sharedWalkStates) {
+		if(this.states.length > limits.states) {
 			this.ends.set(state, this.walks.endsFrom(this.walks.stateOf(id, viaAccess)));
 			return [];
 		}

@@ -1,3 +1,4 @@
+import { isNotUndefined, guardNesting  } from '../util/assert';
 import { RPath } from '../util/files';
 import type { Writable } from 'ts-essentials';
 import path from 'path';
@@ -48,7 +49,7 @@ import { dataflowLogger } from './logger';
 import { type DataflowBudgetTracker, GasFeatureKey, GasLevel, GasWikiRef, withDataflowBudget } from '../gas';
 import { DefaultTransitiveSideEffectRounds } from '../config';
 import { Dataflow, ProvenanceEdges } from './graph/df-helper';
-import { closure, ReachSummaries } from '../util/fixpoint';
+import { ReachSummaries } from '../util/fixpoint';
 import { Monoid } from '../util/monoid';
 import { mayForce } from './internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName, MessageSinks, OutputSinks } from './environments/ambient-state-name';
@@ -66,7 +67,6 @@ import { ArgProp, FnSig, SemanticCallTag, type BuiltInFnInfo } from './environme
 import { type BuiltInIndex, callFnProps, queryFnProps } from './environments/query-fn-props';
 import { Resolve } from './environments/resolve-helper';
 import { reachableTo } from '../control-flow/happens-before';
-import { guardNesting } from '../util/assert';
 import type { CallContext } from './eval/resolve/alias-tracking';
 import { NodeValue } from './eval/resolve/node-value';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -269,10 +269,16 @@ function dropEffectsOnNoEnvironment(graph: DataflowGraph, environment: REnvironm
 /** Whether the call goes to a function whose body flowR does not see: one nothing resolves, or one of a package other than base R */
 function callsUnseenBody(id: NodeId, graph: DataflowGraph): boolean {
 	const call = graph.getVertex(id);
-	if(!DfgVertex.isFunctionCall(call) || Dataflow.targetsOf(graph, id, EdgeType.Calls).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
+	const targets = Dataflow.targetsOf(graph, id, EdgeType.Calls);
+	if(!DfgVertex.isFunctionCall(call) || targets.some(t => !NodeId.isBuiltIn(t) && DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
 		return false;
 	}
 	if(call.origin === 'unnamed' || (Array.isArray(call.origin) && call.origin.every(o => o === 'function' || o === 'unnamed'))) {
+		return true;
+	}
+	/* what a variable holds may be of a package although its name is not */
+	const packages = targets.map(NodeId.toPkgFn).filter(isNotUndefined);
+	if(packages.some(([pkg]) => !isBaseRPackage(pkg))) {
 		return true;
 	}
 	/* resolving the name is the expensive part, so it comes last */
@@ -386,16 +392,8 @@ function linkEnvironmentsHandedToUnseenBodies(graph: DataflowGraph, environment:
 		const readers = new Set(holdersOf(producer).flatMap(readersOf));
 		/* the argument itself is read before the call writes */
 		const seesWrite = (reader: NodeId, writer: NodeId) => reader !== writers.get(writer) && !ProgramOrder.runsBefore(reader, writer, graph);
-		if(readers.size * writers.size > limits.pairsOfUses) {
-			const [shared, ...others] = writers.keys();
-			for(const reader of readers) {
-				if(writers.keys().some(w => seesWrite(reader, w))) {
-					reads.add(reader, shared, EdgeType.Reads);
-				}
-			}
-			for(const writer of others) {
-				reads.add(shared, writer, EdgeType.Reads);
-			}
+		if(readers.size * writers.size > limits.alternatives) {
+			ProgramOrder.linkInOrder(readers, writers.keys(), seesWrite, graph, reads);
 			continue;
 		}
 		for(const reader of readers) {
@@ -510,19 +508,14 @@ function callActiveBindings(graph: DataflowGraph): void {
  * so a call of it that has no known target may run each function its value is made from, and anything if there is too much to follow.
  */
 function linkCallsOfHandedOnFunctions(graph: DataflowGraph, environment: REnvironmentInformation, idMap: AstIdMap): void {
-	const madeFrom = memoize((definition: NodeId) => {
-		const functions: Required<DataflowGraphVertexFunctionDefinition>[] = [];
-		let steps = 0;
-		closure([definition], at => {
-			const vertex = graph.getVertex(at);
-			if(DfgVertex.isFunctionDefinition(vertex)) {
-				functions.push(vertex);
-				return [];
-			}
-			return ++steps > limits.handedOnSteps ? [] : Dataflow.targetsOf(graph, at, EdgeType.Reads | EdgeType.DefinedBy | EdgeType.Returns | EdgeType.Argument).filter(t => !NodeId.isBuiltIn(t));
-		});
-		return { functions, complete: steps <= limits.handedOnSteps };
-	});
+	const isFunction = (id: NodeId) => DfgVertex.isFunctionDefinition(graph.getVertex(id));
+	/* the calls share all of the walks */
+	const functionsIn = new ReachSummaries<NodeId, ReadonlySet<NodeId>>(
+		id => isFunction(id) ? [] : Dataflow.targetsOf(graph, id, EdgeType.Reads | EdgeType.DefinedBy | EdgeType.Returns | EdgeType.Argument).filter(t => !NodeId.isBuiltIn(t)),
+		id => isFunction(id) ? new Set([id]) : undefined,
+		Monoid.set()
+	);
+	const found: [call: NodeId, functions: ReadonlySet<NodeId>][] = [];
 	for(const [id, call] of graph.verticesOfType(VertexType.FunctionCall)) {
 		if(call.onlyBuiltin || !RFunctionCall.isNamed(idMap.get(id)) || Dataflow.targetsOf(graph, id, EdgeType.Calls).length > 0) {
 			continue;
@@ -532,12 +525,11 @@ function linkCallsOfHandedOnFunctions(graph: DataflowGraph, environment: REnviro
 			if(!DfgVertex.isVariableDefinition(graph.getVertex(held)) || NodeId.recoverBareName(held, idMap) !== Identifier.getName(call.name) || RRole.functionOfParameter(held, idMap) !== undefined) {
 				continue;
 			}
-			const { functions, complete } = madeFrom(held);
-			linkCallToFunctions(graph, id, functions, idMap);
-			if(!complete) {
-				handleUnknownSideEffect(graph, environment, id);
-			}
+			found.push([id, functionsIn.of(held)]);
 		}
+	}
+	for(const [id, functions] of found) {
+		linkCallToFunctions(graph, id, Array.from(functions, f => graph.getVertex(f) as Required<DataflowGraphVertexFunctionDefinition>), idMap);
 	}
 }
 
@@ -824,7 +816,7 @@ function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, 
 	for(let item = queue.shift(); item !== undefined; item = queue.shift()) {
 		const { at, definition, context } = item;
 		const calls = callsOf.get(definition) ?? [];
-		if(calls.length === 0 || context.has(definition) || levels.length + queue.length > limits.fileWriteLevels) {
+		if(calls.length === 0 || context.has(definition) || levels.length + queue.length > limits.steps) {
 			return undefined;
 		}
 		levels.push({ at, definition, calls: calls.map(call => {

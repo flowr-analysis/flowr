@@ -24,7 +24,6 @@ import type { Writable } from 'ts-essentials';
 import { activeDataflowBudget } from '../../gas';
 import { AmbientAccess, type AmbientAccessNames } from './ambient-access';
 import type { GraphView, GraphViewClass } from './graph-view';
-import { limits } from '../limits';
 
 /** Describes the information we store per function body. */
 export type DataflowFunctionFlowInformation = Omit<DataflowInformation, 'graph' | 'exitPoints'>  & { graph: Set<NodeId> };
@@ -102,9 +101,12 @@ export const NoEdges: ReadonlyMap<NodeId, never> = new Map<NodeId, never>();
 /** By vertex and the types asked for, the edges on one side of it that carry any of them; extended by what edges gain, dropped if one there loses a type. */
 type EdgesByType<Edge> = Map<NodeId, Map<EdgeType | number, [NodeId, Edge][]>>;
 
+/** From this many edges at a vertex on, it pays off to keep those of each type asked for in a list of their own. */
+const WideVertexEdges = 64;
+
 /** Those of the `edges` at `id` that carry any of `types`, kept for the next time if there are many edges, or all if there are few. */
 function edgesOfType<Edge extends DfEdge>(kept: EdgesByType<Edge>, id: NodeId, edges: ReadonlyMap<NodeId, Edge> | undefined, types: EdgeType | number): Iterable<[NodeId, Edge]> {
-	if(edges === undefined || edges.size < limits.wideVertexEdges) {
+	if(edges === undefined || edges.size < WideVertexEdges) {
 		return edges ?? [];
 	}
 	return getOrSet(getOrSet(kept, id, () => new Map()), types, () => edges.entries().filter(([, e]) => DfEdge.includesType(e, types)).toArray());

@@ -535,7 +535,7 @@ export function functionsNamedBy(node: RNode<ParentInformation> | undefined, env
 	if(RFunctionDefinition.is(node)) {
 		return [node.info.id];
 	}
-	return node === undefined || !RSymbol.is(node) || depth >= limits.symbolValueDepth ? [] : (Resolve.byNameAndType(node.content, environment, ReferenceType.Function) ?? []).filter(isInGraphDefinition)
+	return node === undefined || !RSymbol.is(node) || depth >= limits.depth ? [] : (Resolve.byNameAndType(node.content, environment, ReferenceType.Function) ?? []).filter(isInGraphDefinition)
 		.flatMap(d => valuesBoundBy(d.nodeId, d.value, graph)).flatMap(v => functionsNamedBy(v, environment, graph, depth + 1));
 }
 
@@ -543,7 +543,7 @@ export function functionsNamedBy(node: RNode<ParentInformation> | undefined, env
 export function cannotBeFunction(node: RNode<ParentInformation> | undefined, environment: REnvironmentInformation, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext | undefined, elements = false, depth = 0): boolean {
 	if(RConstant.is(node)) {
 		return true;
-	} else if(node === undefined || ctx === undefined || depth >= limits.symbolValueDepth) {
+	} else if(node === undefined || ctx === undefined || depth >= limits.depth) {
 		return false;
 	} else if(RSymbol.is(node)) {
 		const definitions = Resolve.byName(node.content, environment);

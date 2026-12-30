@@ -268,7 +268,7 @@ function combinations(this: void, choices: ReadonlyMap<BrandedIdentifier, readon
 	let result = [new Map<BrandedIdentifier, GuardTerm>()];
 	for(const [name, literals] of choices) {
 		result = result.flatMap(binding => literals.map(l => new Map(binding).set(name, l)));
-		if(result.length > limits.guardCombinations) {
+		if(result.length > limits.alternatives) {
 			return undefined;
 		}
 	}

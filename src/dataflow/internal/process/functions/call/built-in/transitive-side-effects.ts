@@ -162,6 +162,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 				return late;
 			};
 			let bound: readonly NodeId[] | undefined;
+			let evaluatesTo: ReadonlySet<NodeId> | undefined;
 			const parameters = () => bound ??= Dataflow.targetsOf(graph, at, EdgeType.DefinesOnCall);
 			for(const node of ids) {
 				const inner = graph.getVertex(node);
@@ -192,7 +193,10 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 					for(const def of after) {
 						graph.addEdge(node, def, EdgeType.Reads);
 					}
-					linkCallsOfPromise(graph, parameters().flatMap(callsOfPromise), after, held);
+					/* only a name the argument evaluates to, not one it mentions, is what the calls of the parameter run */
+					if((evaluatesTo ??= closure([at, RArgument.valueOf(idMap.get(at))?.info.id ?? at], n => Dataflow.targetsOf(graph, n, EdgeType.Returns))).has(node)) {
+						linkCallsOfPromise(graph, parameters().flatMap(callsOfPromise), after, held);
+					}
 				}
 				if(kept === undefined && changesOf(name).length > 0) {
 					keepForced(parameters(), changesOf(name));

@@ -178,7 +178,7 @@
     "typedoc": {
       "minimatch": "^10.2.5"
     },
-    "tar": "^8.0.5"
+    "tar": "^8.2.3"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",

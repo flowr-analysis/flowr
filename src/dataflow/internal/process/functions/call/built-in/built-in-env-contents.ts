@@ -12,6 +12,7 @@ import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-s
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import {
+	type BrandedIdentifier,
 	type InGraphIdentifierDefinition,
 	type NamedInGraphIdentifierDefinition,
 	ReferenceType
@@ -20,12 +21,12 @@ import { BuiltInProcName } from '../../../../../environments/built-in-proc-name'
 import { EdgeType } from '../../../../../graph/edge';
 import { VertexType } from '../../../../../graph/vertex';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
-import { envirOf, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, routeWrittenToEnvir, suppliesArg, unknownIfAmbiguous } from './built-in-envir-utils';
+import { envirOf, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, routeWrittenToEnvir, suppliesArg } from './built-in-envir-utils';
 import { linkFieldReads } from '../../../../linker';
 import type { FnSig } from '../../../../../environments/built-in-props';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { REnvironment } from '../../../../../environments/environment';
-import { noteOwnMethod, noteUnknownMethods } from './built-in-expression-list';
+import { bindsUnknownNames, cannotBeFunction, noteOwnMethod } from './built-in-expression-list';
 
 /**
  * Processes a call listing what an environment holds (`ls`, `objects`), which reads every binding in it: the
@@ -76,38 +77,44 @@ function collectListLiterals<OtherInfo>(
 }
 
 /**
- * Processes `list2env(x, envir)`, which binds each named element of the list in the target environment; an
- * unresolvable list leaves the call with an unknown side effect rather than with no effect at all.
+ * Processes `list2env(x, envir)`, which binds each named element of the list in the target environment, or, with a `...` in its signature,
+ * a call like `env_bind(.env, x = 1)` listing the elements itself; an unresolvable list leaves the call with an unknown side effect rather than with no effect at all.
  */
 export function processListToEnv<OtherInfo>(
 	name:   RSymbol<OtherInfo & ParentInformation>,
 	args:   readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
 	rootId: NodeId,
 	data:   DataflowProcessorInformation<OtherInfo & ParentInformation>,
-	config: { sig?: FnSig } = {}
+	{ sig, environmentArg = 'envir' }: { sig?: FnSig, environmentArg?: BrandedIdentifier } = {}
 ): DataflowInformation {
 	const result = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.ListToEnv }).information;
 
-	const envirRouting = resolveEnvirArgOrAmbiguous(args, data, config.sig);
-	if(unknownIfAmbiguous(envirRouting, result, rootId)) {
+	const literals = new Set<RFunctionCall<OtherInfo & ParentInformation>>();
+	const formals = sig?.map(([formal]) => formal) ?? ['x'];
+	const bound = MatchArgs.toNames<OtherInfo & ParentInformation>(args, formals);
+	const listed = formals.includes('...') ? args.filter(a => a !== bound.get(environmentArg)) : undefined;
+	/* `!!!l` and `!!n := v` bind names not written down */
+	const complete = listed?.every(a => !RArgument.isEmpty(a) && a.name !== undefined) ?? collectListLiterals(RArgument.valueOf(bound.get('x')), data, literals);
+	const elements = listed ?? literals.values().flatMap(l => l.arguments).toArray();
+	const bindsUnknown = () => complete && elements.every(e => cannotBeFunction(RArgument.valueOf(e), data.environment, result.graph, data.ctx))
+		? handleUnknownSideEffect(result.graph, result.environment, rootId) : bindsUnknownNames(result.graph, result.environment, rootId);
+
+	const envirRouting = resolveEnvirArgOrAmbiguous(args, data, sig, environmentArg);
+	if(envirRouting === 'ambiguous') {
+		bindsUnknown();
 		return result;
 	}
-
-	const literals = new Set<RFunctionCall<OtherInfo & ParentInformation>>();
-	const given = RArgument.valueOf(MatchArgs.toNames<OtherInfo & ParentInformation>(args, config.sig?.map(([formal]) => formal) ?? ['x']).get('x'));
-	const complete = collectListLiterals(given, data, literals);
 	if(!complete) {
-		handleUnknownSideEffect(result.graph, result.environment, rootId);
-		noteUnknownMethods(result.environment, rootId);
+		bindsUnknown();
 	}
-	if(literals.size === 0) {
+	if(elements.length === 0) {
 		return result;
 	}
 	/* with several lists it may be, none of the names is surely bound */
-	const cds = complete && literals.size === 1 ? data.cds : [...data.cds ?? [], { id: rootId, when: true }];
+	const cds = complete && literals.size <= 1 ? data.cds : [...data.cds ?? [], { id: rootId, when: true }];
 
 	const written: NamedInGraphIdentifierDefinition[] = [];
-	for(const arg of literals.values().flatMap(l => l.arguments)) {
+	for(const arg of elements) {
 		if(RArgument.isEmpty(arg) || arg.name === undefined || arg.value === undefined) {
 			continue;
 		}
@@ -124,12 +131,11 @@ export function processListToEnv<OtherInfo>(
 		result.graph.addEdge(rootId, arg.value.info.id, EdgeType.Reads);
 	}
 	/* without `envir` the elements go into a new environment, which the call returns */
-	if(!suppliesArg(args, config.sig, ['envir'])) {
+	if(!suppliesArg(args, sig, [environmentArg])) {
 		return result;
 	}
 	if(written.length === 0) {
-		handleUnknownSideEffect(result.graph, result.environment, rootId);
-		noteUnknownMethods(result.environment, rootId);
+		bindsUnknown();
 		return result;
 	}
 

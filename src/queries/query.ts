@@ -62,6 +62,7 @@ import { AnalysisPhase } from '../project/analysis-progress';
 import type { AliasOf } from './query-alias';
 import { lateBound } from '../util/objects';
 import { matchByPrefixOrSubsequence } from '../util/text/strings';
+import { useLimitsOf } from '../dataflow/limits';
 
 /** These are all queries that can be executed from within flowR */
 export type Query = CallContextQuery | ConfigQuery | SearchQuery | DataflowQuery | DoesCallQuery | CallGraphQuery | ControlFlowQuery | DataflowLensQuery | FilesQuery
@@ -238,6 +239,7 @@ export async function executeQueriesOfSameType<SpecificQuery extends Query>(data
 function runExecutor(data: BasicQueryData, type: SupportedQueryTypes, queries: readonly Query[]): Promise<BaseQueryResult> {
 	const definition = SupportedQueries[type] as SupportedQuery | undefined;
 	guard(definition !== undefined, `Unsupported query type: ${type}`);
+	useLimitsOf(data.analyzer.flowrConfig);
 	const execute = () => definition.executor(data, queries as never);
 	const shared = !definition.dependsOnMoreThanAnalysis && data.analyzer.flowrConfig.optimize.shareQueries;
 	return shared ? data.analyzer.derive(definition, execute, { asked: queries }) : execute();

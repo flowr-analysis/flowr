@@ -9,7 +9,6 @@ import { DfgVertex } from '../../graph/vertex';
 import { EdgeType } from '../../graph/edge';
 import { Dataflow } from '../../graph/df-helper';
 import { BuiltInProcName } from '../../environments/built-in-proc-name';
-import { BuiltInOperators, OperatorUsedAs } from '../../environments/default-builtin-config/base-operators';
 import { Resolve } from '../../environments/resolve-helper';
 import { isValue, type Value } from '../values/r-value';
 import { setOf } from '../values/sets/set-constants';
@@ -43,7 +42,7 @@ function elementReplacementOf(target: NodeId, graph: DataflowGraph, idMap: AstId
 	const call = accesses.length === 0 ? undefined : graph.getVertex(accesses[0].info.id);
 	const valueArg = DfgVertex.isFunctionCall(call) ? call.args.at(-1) : undefined;
 	const value = valueArg === undefined ? undefined : FunctionArgument.getReference(valueArg);
-	const assigned = RBinaryOp.is(parent) && BuiltInOperators.get(parent.operator)?.usedAs === OperatorUsedAs.Assignment
+	const assigned = RBinaryOp.is(parent) && RBinaryOp.assignment(parent) !== undefined
 		&& [parent.lhs.info.id, parent.rhs.info.id].includes(value as NodeId) && [parent.lhs.info.id, parent.rhs.info.id].includes(node?.info.id as NodeId);
 	return assigned && value !== undefined ? { accesses, value } : undefined;
 }

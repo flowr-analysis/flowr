@@ -4,7 +4,7 @@ import type { UnusedDefaults } from './unused-defaults';
 import { guard } from '../../util/assert';
 import { DefaultMap, getOrSet } from '../../util/collections/defaultmap';
 import type { Fingerprint } from './fingerprint';
-import { getAllLinkedFunctionDefinitions, LinkedFunctionResolver } from '../../dataflow/internal/linker';
+import { sharedFunctionWalks } from '../../dataflow/internal/linker';
 import {
 	type CallRuledOut,
 	type DataflowGraphVertexFunctionCall,
@@ -43,8 +43,7 @@ const linkedByGraph = new WeakMap<DataflowGraph, Map<string, ReadonlySet<Dataflo
 
 /** The function definitions `ids` lead to: nothing changes the graph while slicing, so all calls share the walks there. */
 function definitionsReachedFrom(ids: readonly NodeId[], graph: DataflowGraph): ReadonlySet<Required<DataflowGraphVertexFunctionDefinition>> {
-	const reads = new Set(ids);
-	return (graph.sharedTargetWalks(g => new LinkedFunctionResolver(g))?.resolve(reads) ?? getAllLinkedFunctionDefinitions(reads, graph))[0];
+	return sharedFunctionWalks(graph).resolve(new Set(ids))[0];
 }
 
 function linkedFunctionsOf(defs: readonly NodeId[], graph: DataflowGraph): ReadonlySet<DataflowGraphVertexInfo> {
@@ -52,39 +51,33 @@ function linkedFunctionsOf(defs: readonly NodeId[], graph: DataflowGraph): Reado
 	return getOrSet(known, defs.join(';'), () => definitionsReachedFrom(defs, graph));
 }
 
-/** An environment a slice looks names up in, with its fingerprint, which is only worked out for whoever needs it. */
+/** The environment of a call. */
 interface ActiveEnvironment {
+	/** what the call itself sees */
 	readonly environment: REnvironmentInformation
+	/** what the functions it runs see of that: R scopes lexically, so never the locals of the callers */
+	readonly outside:     REnvironmentInformation
+	/** the fingerprint of {@link outside}, only worked out for whoever needs it */
 	readonly print:       () => Fingerprint
-	/** What the body of `fn` sees of it if called here: R scopes lexically, so never the locals of the callers. */
-	readonly within:      (fn: DataflowGraphVertexFunctionDefinition) => ActiveEnvironment
 }
 
 /**
- * The environments called functions run in, shared by calls adding the same to the same environment.
+ * The environments of calls, shared by calls adding the same to the same environment.
  * @param printOf - see {@link namesLookedUp}, `undefined` if the slice visits everything in one
  */
 export function activeEnvironments(ctx: ReadOnlyFlowrAnalyzerContext, printOf: ((env: REnvironmentInformation) => Fingerprint) | undefined): (call: DataflowGraphVertexFunctionCall, current: NodeToSlice) => ActiveEnvironment {
 	const known = new DefaultMap<REnvironmentInformation, Map<string, ActiveEnvironment>>(() => new Map<string, ActiveEnvironment>());
-	function active(environment: REnvironmentInformation, print: () => Fingerprint): ActiveEnvironment {
-		const self: ActiveEnvironment = { environment, print, within: ({ environment: definedIn }) => {
-			if(printOf === undefined || definedIn === undefined || definedIn.level >= environment.level) {
-				return self;
-			}
-			const visible = REnvironment.visibleTo(definedIn.level + 1, environment);
-			return active(visible, () => printOf(visible));
-		} };
-		return self;
-	}
 	return ({ environment: added }, { baseEnvironment, envFingerprint }) => {
 		if(added === undefined) {
-			return active(baseEnvironment, () => envFingerprint);
+			return { environment: baseEnvironment, outside: baseEnvironment, print: () => envFingerprint };
 		} else if(printOf === undefined) {
-			return active(retrieveActiveEnvironment(added, baseEnvironment, ctx), () => envFingerprint);
+			const environment = retrieveActiveEnvironment(added, baseEnvironment, ctx);
+			return { environment, outside: environment, print: () => envFingerprint };
 		}
 		return getOrSet(known.get(baseEnvironment), `${added.level}|${printOf(added)}`, () => {
 			const environment = retrieveActiveEnvironment(added, baseEnvironment, ctx);
-			return active(environment, () => printOf(environment));
+			const outside = REnvironment.visibleTo(1, environment);
+			return { environment, outside, print: () => printOf(outside) };
 		});
 	};
 }
@@ -110,13 +103,12 @@ function linkCallTargets(
 ): void {
 	for(const functionCallTarget of functionCallTargets as ReadonlySet<DataflowGraphVertexFunctionDefinition>) {
 		const unused = defaults?.enter(functionCallTarget.id, call);
-		const body = active.within(functionCallTarget);
 		/* a call kept only for what it does needs what its function reads, not what it returns */
 		for(const exitPoint of onlyForSideEffects ? [] : functionCallTarget.exitPoints) {
-			queue.add(exitPoint.nodeId, body.environment, body.print(), false);
+			queue.add(exitPoint.nodeId, active.outside, active.print(), false);
 		}
 		for(const value of defaults?.lookedUpBy(functionCallTarget.id) ?? []) {
-			queue.add(value, body.environment, body.print(), false);
+			queue.add(value, active.outside, active.print(), false);
 		}
 		/* the methods of a dispatch and global state are looked up where the function is called */
 		for(const openIn of functionCallTarget.subflow.in) {
@@ -124,7 +116,7 @@ function linkCallTargets(
 				continue;
 			}
 			for(const res of openIn.name ? Resolve.byName(openIn.name, active.environment) ?? [] : []) {
-				updatePotentialAddition(queue, functionCallTarget.id, res.nodeId, active.environment, active.print());
+				updatePotentialAddition(queue, functionCallTarget.id, res.nodeId, active.outside, active.print());
 			}
 		}
 	}
@@ -384,9 +376,12 @@ export function deferringCall(id: NodeId, info: DataflowInformation, idMap: AstI
 	return undefined;
 }
 
+const AccessOfFunctions = Symbol('ambient access of functions');
+
 /** Whether running `id` may write into the message sink, as a message or a warning does, in its arguments (an inner `suppressWarnings(message(m))`) and the functions it calls as well. */
 function reports(id: NodeId, info: DataflowInformation): boolean {
-	return Dataflow.sideEffects.ambientAccess(info, id).writes.has(MessageSinks.used);
+	const functions = info.graph.derivedUntilChanged(AccessOfFunctions, () => Dataflow.sideEffects.ambientAccessOfFunctions(info));
+	return Dataflow.sideEffects.ambientAccess(info, id, { functions }).writes.has(MessageSinks.used);
 }
 
 /** Whether the call `id` runs while the output is diverted (`sink(f)`), so that what it prints is part of what the program writes, `true` if it keeps no environment to tell. */

@@ -388,34 +388,22 @@ export class Environment implements IEnvironment {
 		if(shortcut !== undefined) {
 			return shortcut;
 		}
-		/* nothing on the other side leaves these bindings as the result, so they are shared rather than merged */
-		const keep = other.memory.size === 0;
-		const frame = keep ? this.frame : this.frame.forWrite();
-		/* the result may keep this frame as its base, so a later write here has to fork */
-		this.sharedMemory = true;
-		for(const [key, values] of other.memory) {
-			/* an overwrite by definite definitions replaces the old ones, so they are not even looked up */
-			const hasMaybe = values.length === 0 || values.some(v => v.cds !== undefined);
-			const joinsOld = append || applyCds !== undefined || hasMaybe;
-			const old = joinsOld ? frame.get(key) : undefined;
-			if(old === undefined && applyCds === undefined) {
-				frame.set(key, values);
-			} else if(append || applyCds === undefined) {
-				frame.set(key, uniqueMergeValuesInDefinitions(old ?? [], values));
-			} else {
-				// we need to make a copy to avoid side effects for old reference in other environments
-				const updated: IdentifierDefinition[] = old?.slice() ?? [];
-				for(const v of values) {
-					if(!updated.some(o => o.nodeId === v.nodeId && o.definedAt === v.definedAt)) {
-						updated.push({ ...v, cds: v.cds ? applyCds.concat(v.cds) : applyCds.slice() });
-					}
-				}
-				frame.set(key, updated);
+		/* the result may hold the frame of either side, as it is or as its base, so a later write there has to fork */
+		this.sharedMemory = other.sharedMemory = true;
+		/* with nothing bound here, the result is what the other side binds */
+		let frame = this.frame.size === 0 && applyCds === undefined ? other.frame : this.frame;
+		for(const [key, values] of frame === other.frame ? [] : other.frame) {
+			const old = frame.get(key);
+			const joined = joinDefinitions(old, values, append, applyCds);
+			/* both sides mostly bind the same, so only the first difference forks the frame */
+			if(joined !== old) {
+				frame = frame === this.frame ? frame.forWrite() : frame;
+				frame.set(key, joined);
 			}
 		}
 		const out = this.derive(append ? this.parent.append(other.parent) : this.parent.overwrite(other.parent, applyCds));
 		out.superMemory ??= other.superMemory;
-		out.adoptFrame(frame, keep);
+		out.adoptFrame(frame, frame === this.frame || frame === other.frame);
 		return out;
 	}
 
@@ -756,6 +744,15 @@ function maybeLayer(this: void, layer: Environment, cds?: readonly ControlDepend
 		? new Map([...memory].map(([name, defs]) => [name, asMaybe(defs)]))
 		: new LazyBindings(new Set(lazy.keys()), name => asMaybe(lazy.get(name) ?? []), `maybe|${ControlDependency.key(cds)}|${lazy.origin}`));
 	return out;
+}
+
+/** What a name is bound to by a merge of `old` with `values`: definite ones replace the old ones, unless they only might happen (`append`) or happen under `applyCds`. */
+function joinDefinitions(this: void, old: IdentifierDefinition[] | undefined, values: IdentifierDefinition[], append: boolean, applyCds: readonly ControlDependency[] | undefined): IdentifierDefinition[] {
+	if(applyCds !== undefined) {
+		return uniqueMergeValuesInDefinitions(old ?? [], values.map(v => ({ ...v, cds: v.cds ? applyCds.concat(v.cds) : applyCds.slice() })));
+	}
+	const joinsOld = old !== undefined && (append || values.length === 0 || values.some(v => v.cds !== undefined));
+	return joinsOld ? uniqueMergeValuesInDefinitions(old, values) : values;
 }
 
 /** Splits a package block (a contiguous run of attached-package layers, see {@link EnvType}) into its layers and the env below them. */

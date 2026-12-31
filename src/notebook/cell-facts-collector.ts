@@ -245,7 +245,7 @@ export class CellFactsCollector {
 	private usesForcing(binding: NodeId): NodeId[] {
 		const name = NodeId.recoverBareName(binding, this.ast.idMap);
 		return this.graph.verticesOfType(VertexType.Use).filter(([id]) => !this.bodies.has(id) && NodeId.recoverBareName(id, this.ast.idMap) === name
-			&& (definedBy(this.graph, id).length === 0 || Dataflow.targetsOf(this.graph, id, EdgeType.Reads).includes(binding))).map(([id]) => id).toArray();
+			&& (definedBy(this.graph, id).length === 0 || Dataflow.hasEdge(this.graph, id, binding, EdgeType.Reads))).map(([id]) => id).toArray();
 	}
 
 	/** the names of the data frames and environments the global environment binds, by what holds them */

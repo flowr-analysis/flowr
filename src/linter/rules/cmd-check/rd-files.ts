@@ -597,7 +597,7 @@ function examples(p: Page, { data }: Env): Finding[] {
 	const lineOf = (n: { info: { id: unknown } }) => at((SourceLocation.fromNode(n as never)?.[0] ?? 1) - 1);
 	function assigned(node: typeof nodes[number]) {
 		const parent = RNode.directParent(node, ast.idMap);
-		return (RArgument.is(parent) && parent.name === node) || (RBinaryOp.is(parent) && parent.lhs === node && ['<-', '=', '<<-'].includes(parent.operator));
+		return (RArgument.is(parent) && parent.name === node) || RBinaryOp.assignment(parent)?.target === node;
 	}
 	const changes: DirectoryChange[] = [];
 	let restores = false;

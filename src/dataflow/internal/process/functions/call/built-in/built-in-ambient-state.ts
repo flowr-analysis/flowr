@@ -44,7 +44,6 @@ import { AmbientAccess } from '../../../../../graph/ambient-access';
 import { type AmbientFamily, AmbientStateName, GraphicsDevices, MessageSinks, OutputSinks, KeyedAccumulators, KeyedState, PlainPackageName, UnknownKey } from '../../../../../environments/ambient-state-name';
 import { flagValue, forwardsDots, keysOf, keyedWrites, stringValuesOf } from './built-in-ambient-keys';
 import { Ternary, TernaryLogic } from '../../../../../../util/logic';
-import { OperatorUsedAs } from '../../../../../environments/default-builtin-config/base-operators';
 import { RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { RWhileLoop } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-while-loop';
 import { RForLoop } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
@@ -1328,7 +1327,7 @@ export function errorsOfWarnings<OtherInfo>(block: RNode<OtherInfo & ParentInfor
 		return [];
 	}
 	const cds = data.cds ? [...data.cds] : [];
-	return warningSites(block, graph, data, new Map(), { muffled: true, link: true }).map(site => {
+	return Array.from(warningSites([block], graph, data, new Map(), { muffled: true, link: true }), site => {
 		for(const source of sources) {
 			graph.addEdge(site, source, EdgeType.Reads);
 		}
@@ -1336,9 +1335,9 @@ export function errorsOfWarnings<OtherInfo>(block: RNode<OtherInfo & ParentInfor
 	});
 }
 
-/** What may signal a condition of the class `name` when `block` runs, which a handler for it depends on: everything that may warn, and for any class other than a warning also what muffles warnings, as that lets other conditions through. */
-export function signalSites<OtherInfo>(block: RNode<OtherInfo & ParentInformation>, name: BrandedIdentifier, graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, link: boolean): NodeId[] {
-	return warningSites(block, graph, data, new Map(), { muffled: name === 'warning', link });
+/** What may signal a condition of the class `name` when `blocks` run, which a handler for it depends on: everything that may warn, and for any class other than a warning also what muffles warnings, as that lets other conditions through. */
+export function signalSites<OtherInfo>(blocks: readonly RNode<OtherInfo & ParentInformation>[], name: BrandedIdentifier, graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, link: boolean): ReadonlySet<NodeId> {
+	return warningSites(blocks, graph, data, new Map(), { muffled: name === 'warning', link });
 }
 
 /** Whether running `block` may signal a condition a handler for the class `condition` catches, so whether the handler may run. */
@@ -1347,7 +1346,7 @@ export function maySignal<OtherInfo>(block: RNode<OtherInfo & ParentInformation>
 		return true;
 	}
 	const signal = { condition, warningsAreErrors: warnsAsErrorsSources(after, data.environment).size > 0 };
-	return warningSites(block, graph, data, new Map(), { muffled: condition === 'warning', link: false, signal }).length > 0;
+	return warningSites([block], graph, data, new Map(), { muffled: condition === 'warning', link: false, signal }).size > 0;
 }
 
 /** How {@link warningSites} collects: `muffled` leaves out what muffles warnings, `link` has a call read what may warn in the body it runs instead of listing that. */
@@ -1376,7 +1375,7 @@ function signaledClasses(call: RFunctionCall<ParentInformation>, targets: readon
 function readMaySignal(symbol: RSymbol<ParentInformation>, graph: DataflowGraph, environment: REnvironmentInformation, idMap: AstIdMap): boolean {
 	/* the body of a closure the block calls is not part of the graph of the block */
 	const vertex = graph.getVertex(symbol.info.id);
-	if(vertex === undefined ? NotRead.has(symbol.info.role) || (symbol.info.role === RoleInParent.BinaryOperationLhs && assigns(RNode.directParent(symbol, idMap))) : !DfgVertex.isUse(vertex)) {
+	if(vertex === undefined ? NotRead.has(symbol.info.role) || (symbol.info.role === RoleInParent.BinaryOperationLhs && RBinaryOp.assignment(RNode.directParent(symbol, idMap)) !== undefined) : !DfgVertex.isUse(vertex)) {
 		return false;
 	}
 	const definitions = Resolve.byName(symbol.content, environment) ?? [];
@@ -1387,16 +1386,12 @@ function readMaySignal(symbol: RSymbol<ParentInformation>, graph: DataflowGraph,
 		const at = idMap.get(d.nodeId);
 		const by = at && RNode.directParent(at, idMap);
 		/* an assignment operator evaluates its value right away */
-		return !assigns(by);
+		return RBinaryOp.assignment(by) === undefined;
 	});
 }
 
 /** the places a symbol names something rather than reads it */
 const NotRead: ReadonlySet<RoleInParent> = new Set([RoleInParent.FunctionCallName, RoleInParent.ParameterName, RoleInParent.ArgumentName, RoleInParent.ForVariable]);
-
-function assigns(node: RNode<ParentInformation> | undefined): boolean {
-	return RBinaryOp.is(node) && RBinaryOp.getOperatorInfo(node)?.usedAs === OperatorUsedAs.Assignment;
-}
 
 /** Whether a call of the closure `definition` errs for its arguments alone, as one it has no parameter for. */
 function rejectsArguments(definition: RFunctionDefinition<ParentInformation>, call: RFunctionCall<ParentInformation>): boolean {
@@ -1408,21 +1403,14 @@ function rejectsArguments(definition: RFunctionDefinition<ParentInformation>, ca
 	return given.length > names.length || given.some(a => a.name !== undefined && !names.some(n => n.startsWith(Identifier.getName(a.name?.content ?? ''))));
 }
 
-/** what may warn when `root` runs, see {@link WarningSiteMode}, `bodies` holds what may in the bodies of the closures seen so far */
-function warningSites<OtherInfo>(root: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, bodies: Map<NodeId, readonly NodeId[]>, mode: WarningSiteMode): NodeId[] {
-	/* a set: a body called from many places would otherwise be listed once per call, and spreading such a list overflows the stack */
-	const sites = new Set<NodeId>();
-	const add = (more: Iterable<NodeId>) => {
-		for(const site of more) {
-			sites.add(site);
-		}
-	};
+/** adds what may warn when `roots` run to `sites`, see {@link WarningSiteMode}, `bodies` holds what may in the bodies of the closures seen so far */
+function warningSites<OtherInfo>(roots: readonly RNode<OtherInfo & ParentInformation>[], graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, bodies: Map<NodeId, ReadonlySet<NodeId>>, mode: WarningSiteMode, sites = new Set<NodeId>()): ReadonlySet<NodeId> {
 	const { signal } = mode;
-	RNode.visitAst(root, node => {
+	RNode.visitAst(roots, node => {
 		/* what follows a statement that always exits never runs and has no vertex */
 		if(RFunctionDefinition.is(node) || (data.unreachable?.has(node.info.id) === true && !graph.hasVertex(node.info.id))) {
 			return true;
-		} else if(RBinaryOp.is(node) ? RBinaryOp.getOperatorInfo(node)?.usedAs !== OperatorUsedAs.Assignment : RUnaryOp.is(node) || RAccess.is(node)) {
+		} else if(RBinaryOp.is(node) ? RBinaryOp.assignment(node) === undefined : RUnaryOp.is(node) || RAccess.is(node)) {
 			sites.add(node.info.id);
 		} else if(signal !== undefined && (RSymbol.is(node) ? readMaySignal(node, graph, data.environment, data.completeAst.idMap) : testsValue(node))) {
 			sites.add(node.info.id);
@@ -1440,9 +1428,7 @@ function warningSites<OtherInfo>(root: RNode<OtherInfo & ParentInformation>, gra
 			}
 			const handlers = mode.muffled ? muffledHandlers(node, graph, data) : undefined;
 			if(handlers !== undefined) {
-				for(const h of handlers) {
-					add(warningSites(h, graph, data, bodies, mode));
-				}
+				warningSites(handlers, graph, data, bodies, mode, sites);
 				return true;
 			}
 			/* a name the construct does not see, as a global called in a function body, runs what the linker bound to the call */
@@ -1456,21 +1442,21 @@ function warningSites<OtherInfo>(root: RNode<OtherInfo & ParentInformation>, gra
 				sites.add(node.info.id);
 			}
 			/* the body runs in the function's own scope, we resolve what it calls where the construct is, which is where most functions live */
-			const within = new Set(callees.flatMap(c => bodySites(c, graph, data, bodies, mode)));
-			if(!mode.link) {
-				add(within);
-				return false;
-			}
-			for(const site of within) {
-				graph.addEdge(node.info.id, site, EdgeType.Reads);
-			}
-			if(within.size > 0) {
-				sites.add(node.info.id);
+			for(const callee of callees) {
+				if(!bodies.has(callee.info.id)) {
+					/* a recursive call adds nothing to what the body may warn about */
+					bodies.set(callee.info.id, new Set());
+					bodies.set(callee.info.id, warningSites([callee.body], graph, data, bodies, mode, mode.link ? undefined : sites));
+				}
+				for(const site of mode.link ? bodies.get(callee.info.id) ?? [] : []) {
+					graph.addEdge(node.info.id, site, EdgeType.Reads);
+					sites.add(node.info.id);
+				}
 			}
 		}
 		return false;
 	});
-	return [...sites];
+	return sites;
 }
 
 /** Whether `node` branches or loops on a value R may reject: a condition that is not `TRUE` or `FALSE` (`if(NA)`, `if(logical(0))`) or a vector that is not a constant. */
@@ -1502,16 +1488,4 @@ function callsBuiltIn<OtherInfo>(call: RFunctionCall<OtherInfo & ParentInformati
 	}
 	const targets = call.named ? Resolve.byNameAndType(call.functionName.content, data.environment, ReferenceType.Function) : undefined;
 	return targets !== undefined && targets.length > 0 && targets.every(t => t.nodeId === NodeId.toBuiltIn(name));
-}
-
-/** what may warn in the body of the closure `definition`, cached in `bodies` */
-function bodySites<OtherInfo>(definition: RFunctionDefinition<OtherInfo & ParentInformation>, graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, bodies: Map<NodeId, readonly NodeId[]>, mode: WarningSiteMode): readonly NodeId[] {
-	let sites = bodies.get(definition.info.id);
-	if(sites === undefined) {
-		/* a recursive call adds nothing to what the body may warn about */
-		bodies.set(definition.info.id, []);
-		sites = warningSites(definition.body, graph, data, bodies, mode);
-		bodies.set(definition.info.id, sites);
-	}
-	return sites;
 }

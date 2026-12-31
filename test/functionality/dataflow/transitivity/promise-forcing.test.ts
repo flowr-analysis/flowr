@@ -17,7 +17,19 @@ describe('Transitivity through promises forced late, checked against R', withTre
 		{ name: 'a sibling argument written first', code: 'f <- function(p, q) { q; p }\nk <- 0\nprint(f(k, k <- 9))' },
 		{ name: 'a sibling argument written later', code: 'f <- function(p, q) { p; q }\nk <- 0\nprint(f(k, k <- 9))' },
 		{ name: 'forced by a closure after the call', code: 'mk <- function(a) function() a\nx <- 1\nh <- mk(x)\nx <- 5\nprint(h())' },
-		{ name: 'forced by a stored closure after the call', code: 'mk <- function(a) list(get = function() a)\nx <- 1\nh <- mk(x)\nx <- 5\nprint(h$get())' }
+		{ name: 'forced by a stored closure after the call', code: 'mk <- function(a) list(get = function() a)\nx <- 1\nh <- mk(x)\nx <- 5\nprint(h$get())' },
+		{ name: 'forced between two writes', code: 'f <- function(a) { y <<- 5; a; y <<- 6; a }\ny <- 1\nprint(f(y))' },
+		{ name: 'forced between two writes by assign', code: 'f <- function(a) { assign("y", 5, envir = globalenv()); a; y <<- 6; a }\ny <- 1\nprint(f(y))' },
+		{ name: 'forced between the writes of two functions', code: 's <- function() y <<- 5\nf <- function(a) { s(); a; y <<- 6; a }\ny <- 1\nprint(f(y))' },
+		{ name: 'a default forced between two writes', code: 'f <- function(z = y) { w <- function() y <<- 6; w(); force(z); if(k) y <<- 5; function() z }\nk <- TRUE\ny <- 1\nr <- f()\nprint(r())' },
+		{ name: 'a default forced before a write', code: 'f <- function(z = y) { print(z); w <- function() y <<- 6; w(); identity(z) }\ny <- 1\nprint(f())' },
+		{ name: 'a default forced after the call', code: 'f <- function(z = y) function() z\ny <- 1\nr <- f()\ny <- 9\nprint(r())' },
+		{ name: 'a default forced after a call by do.call', code: 'f <- function(x, z = y) { y <<- 5; function() z }\ny <- 1\nr <- do.call(f, list(1))\ny <- 9\nprint(r())' },
+		{ name: 'evaluated by do.call before the callee writes', code: 'f <- function(a) { y <<- 5; a }\ny <- 1\nprint(do.call(f, list(y)))' },
+		{ name: 'forced after a function another argument calls writes', code: 'w <- function() { y <<- 7; 1 }\nf <- function(a, b) { a; b }\ny <- 1\nprint(f(w(), y))' },
+		...['sapply(1, g)', 'do.call(g, list())', 'get("g")', 'match.fun("g")', 'Vectorize(g)'].map(promised => (
+			{ name: `${promised} looking up its function after the call`, code: `g <- function(...) 1\nmk <- function(p) function() { v <- p; if(is.function(v)) v() else v }\nh <- mk(${promised})\ng <- function(...) 2\nprint(h())` }
+		))
 	];
 	for(const c of cases) {
 		sliceMatchesR(parser, c);

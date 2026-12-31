@@ -78,7 +78,7 @@ function isNodeOf(o: object, idMap: AstIdMap): boolean {
 
 /**
  * The edges are most of what a copy of a graph holds, and nearly all of them only carry their types, so these are copied as they are.
- * A control edge shares its dependency with the vertices behind it, so it goes through the clone; the edges without side effects on calls are derived from the edges, so they start out empty.
+ * A control edge shares its dependency with the vertices behind it, so it goes through the clone; the edges by their type are derived from the edges, so they start out empty.
  */
 const GraphCopiers: NonNullable<ClonedFields['replace']> = new Map<PropertyKey, (value: unknown, clone: (v: unknown) => unknown) => unknown>([
 	['edgeInformation', (value, clone) => {
@@ -92,7 +92,7 @@ const GraphCopiers: NonNullable<ClonedFields['replace']> = new Map<PropertyKey, 
 		}
 		return copy;
 	}],
-	['beyondSideEffects', () => new Map()]
+	['wideEdges', () => new Map()]
 ]);
 
 /** what a graph, an environment, and a frame derive from what they hold on demand is left out, so a copy rebuilds it when it needs it */

@@ -616,11 +616,11 @@ export class ControlFlowGraph<Vertex extends CfgVertex = CfgVertex> implements R
 	}
 
 	outgoingEdges(node: NodeId): ReadonlyMap<NodeId, CfgEdge> | undefined {
-		return this.isView ? viewEdges(this.dfg as DataflowGraph, ViewOutgoing, node, dfg => dfg.outgoingEdges(node)) : this.edgeInfos.get(node);
+		return this.isView ? viewEdges(this.dfg as DataflowGraph, ViewOutgoing, node, dfg => dfg.edgesWith(node, ControlFlowEdgeTypes)) : this.edgeInfos.get(node);
 	}
 
 	ingoingEdges(node: NodeId): ReadonlyMap<NodeId, CfgEdge> | undefined {
-		return this.isView ? viewEdges(this.dfg as DataflowGraph, ViewIngoing, node, dfg => dfg.ingoingEdges(node)) : this.reverse().get(node);
+		return this.isView ? viewEdges(this.dfg as DataflowGraph, ViewIngoing, node, dfg => dfg.edgesToWith(node, ControlFlowEdgeTypes)) : this.reverse().get(node);
 	}
 
 	/** @see {@link ReadOnlyControlFlowGraph#edgesFrom|edgesFrom()} */
@@ -732,11 +732,11 @@ export class ControlFlowGraph<Vertex extends CfgVertex = CfgVertex> implements R
 	}
 
 	successors(id: NodeId): Iterable<NodeId> {
-		return this.isView ? controlFlowNeighbors((this.dfg as DataflowGraph).outgoingEdges(id)) : this.edgeInfos.get(id)?.keys() ?? NoNeighbors;
+		return this.isView ? controlFlowNeighbors((this.dfg as DataflowGraph).edgesWith(id, ControlFlowEdgeTypes)) : this.edgeInfos.get(id)?.keys() ?? NoNeighbors;
 	}
 
 	predecessors(id: NodeId): Iterable<NodeId> {
-		return this.isView ? controlFlowNeighbors((this.dfg as DataflowGraph).ingoingEdges(id)) : this.reverse().get(id)?.keys() ?? NoNeighbors;
+		return this.isView ? controlFlowNeighbors((this.dfg as DataflowGraph).edgesToWith(id, ControlFlowEdgeTypes)) : this.reverse().get(id)?.keys() ?? NoNeighbors;
 	}
 
 	/** @see {@link ReadOnlyControlFlowGraph#reachability|reachability()} */
@@ -892,7 +892,7 @@ const ViewIngoing = Symbol('cfg-view-ingoing');
  * The control flow part of the edges `edgesOf` gives for `node`, filtered once per vertex until the graph changes:
  * a vertex read from many places has thousands of dataflow edges, and walks over the control flow ask for them again and again.
  */
-function viewEdges(dfg: DataflowGraph, key: symbol, node: NodeId, edgesOf: (dfg: DataflowGraph) => ReadonlyMap<NodeId, DfEdge> | undefined): ReadonlyMap<NodeId, CfgEdge> | undefined {
+function viewEdges(dfg: DataflowGraph, key: symbol, node: NodeId, edgesOf: (dfg: DataflowGraph) => Iterable<[NodeId, DfEdge]>): ReadonlyMap<NodeId, CfgEdge> | undefined {
 	const known = dfg.derivedUntilChanged(key, () => new Map<NodeId, ReadonlyMap<NodeId, CfgEdge> | undefined>());
 	if(known.has(node)) {
 		return known.get(node);
@@ -903,9 +903,9 @@ function viewEdges(dfg: DataflowGraph, key: symbol, node: NodeId, edgesOf: (dfg:
 }
 
 /** The control flow part of the given edges, or `undefined` if none of them carries any. */
-function controlFlowEdges(edges: ReadonlyMap<NodeId, DfEdge> | undefined): ReadonlyMap<NodeId, CfgEdge> | undefined {
+function controlFlowEdges(edges: Iterable<[NodeId, DfEdge]>): ReadonlyMap<NodeId, CfgEdge> | undefined {
 	let result: Map<NodeId, CfgEdge> | undefined = undefined;
-	for(const [id, edge] of edges ?? NoEdges) {
+	for(const [id, edge] of edges) {
 		const cfgEdge = toCfgEdge(edge);
 		if(cfgEdge !== undefined) {
 			result ??= new Map();
@@ -916,10 +916,7 @@ function controlFlowEdges(edges: ReadonlyMap<NodeId, DfEdge> | undefined): Reado
 }
 
 /** The ids among the given edges that the control flow actually connects. */
-function controlFlowNeighbors(edges: ReadonlyMap<NodeId, DfEdge> | undefined): readonly NodeId[] {
-	if(edges === undefined) {
-		return NoNeighbors;
-	}
+function controlFlowNeighbors(edges: Iterable<[NodeId, DfEdge]>): readonly NodeId[] {
 	/* a plain loop, as every step of a walk over the control flow comes through here */
 	const neighbors: NodeId[] = [];
 	for(const [id, edge] of edges) {
@@ -971,7 +968,7 @@ function collectCallTargets(dfg: DataflowGraph, id: NodeId): Set<NodeId> | undef
 		return undefined;
 	}
 	let targets: Set<NodeId> | undefined = undefined;
-	for(const [target, edge] of dfg.edgesFrom(id)) {
+	for(const [target, edge] of dfg.edgesWith(id, EdgeType.Calls)) {
 		/* a built-in has no definition in the source, so there is nothing for the control flow to point at */
 		if(DfEdge.includesType(edge, EdgeType.Calls) && !NodeId.isBuiltIn(target)) {
 			targets ??= new Set<NodeId>();

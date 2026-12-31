@@ -148,7 +148,7 @@ function evaluates(parent: RNodeWithParent, child: RNodeWithParent, info: Certai
 		return true;
 	} else if(RBinaryOp.is(parent)) {
 		/* the value of an assignment */
-		return ['<-', '=', '<<-'].includes(parent.operator) ? parent.rhs === child : ['->', '->>'].includes(parent.operator) && parent.lhs === child;
+		return RBinaryOp.assignment(parent)?.value === child;
 	} else if(!RFunctionCall.is(parent) || parent.functionName === child) {
 		return false;
 	}

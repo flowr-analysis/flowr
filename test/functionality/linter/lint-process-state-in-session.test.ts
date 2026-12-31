@@ -36,6 +36,7 @@ describe('flowR linter', withTreeSitter(parser => {
 
 		describe('shared state', () => {
 			lint('a top-level reactive value written per session', server('counter(counter() + 1)', 'counter <- reactiveVal(0)\n'), [{ line: 3, change: ProcessStateChange.SharedState, name: 'counter' }]);
+			lint('a top-level reactive value bound to the right', server('counter(counter() + 1)', 'reactiveVal(0) -> counter\n'), [{ line: 3, change: ProcessStateChange.SharedState, name: 'counter' }]);
 			lint('a top-level reactive value only read', server('output$n <- renderText(counter())', 'counter <- reactiveVal(0)\n'), []);
 			lint('top-level reactive values written per session', server('rv$n <- input$n', 'rv <- reactiveValues(n = 0)\n'), [{ line: 3, name: 'rv' }]);
 			lint('reactive values of the session', server('rv <- reactiveValues(n = 0)\nrv$n <- input$n'), []);

@@ -36,8 +36,7 @@ export enum CallTargets {
 
 /** Determines whether the given function call node satisfies the specified call target condition. */
 export function satisfiesCallTargets(info: DataflowGraphVertexFunctionCall, graph: DataflowGraph, callTarget: CallTargets): NodeId[] | 'no' {
-	const outgoing = graph.outgoingEdges(info.id);
-	if(outgoing === undefined) {
+	if(graph.edgesFrom(info.id).size === 0) {
 		return 'no';
 	}
 	const callTargets = Dataflow.targetsOf(graph, info.id, EdgeType.Calls);

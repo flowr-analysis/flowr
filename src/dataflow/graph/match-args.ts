@@ -31,6 +31,7 @@ import type { ArgProps, FnSig } from '../environments/built-in-props';
 import { builtInLookup } from '../environments/query-fn-props';
 import type { BuiltInLookup } from '../fn/frame-reflection';
 import { getOrSet } from '../../util/collections/defaultmap';
+import { limits } from '../limits';
 
 /** The parameter each argument of a call binds. */
 export type ParameterOfArgument = ReadonlyMap<NodeId, NodeId>;
@@ -217,9 +218,6 @@ function formalsOf<Info extends ParentInformation>(this: void, call: RFunctionCa
 	return undefined;
 }
 
-/** At most this many argument lists the dots handed on through calls stand for, more make the binding unknown. */
-const MaxDotsExpansions = 16;
-
 /** The dots parameter the argument hands on (`g(...)`), if it is just that. */
 function dotsHandedOnBy(arg: FunctionArgument, graph: DataflowGraph): NodeId | undefined {
 	const node = arg === EmptyArgument ? undefined : graph.idMap?.get(arg.nodeId);
@@ -254,7 +252,7 @@ function forwardedArguments(args: readonly FunctionArgument[], graph: DataflowGr
 			return undefined;
 		}
 		lists = lists.flatMap(l => options.map(o => [...l, ...o]));
-		if(lists.length > MaxDotsExpansions) {
+		if(lists.length > limits.alternatives) {
 			return undefined;
 		}
 	}
@@ -290,14 +288,14 @@ function handedToDots(dots: NodeId, graph: DataflowGraph, seen: Set<NodeId>): Fu
 	} finally {
 		seen.delete(dots);
 	}
-	return callers.length === 0 || lists.length > MaxDotsExpansions ? undefined : lists;
+	return callers.length === 0 || lists.length > limits.alternatives ? undefined : lists;
 }
 
 /** The reads of the dots parameter `dots` per position they read (`..2`, `...elt(2)`), `undefined` unless the body reads the dots by position only. */
 function elementReadsOf(dots: NodeId, graph: DataflowGraph): ReadonlyMap<number, readonly NodeId[]> | undefined {
 	const byPosition = new Map<number, NodeId[]>();
 	/* thousands of calls may bind the dots, while mostly the first read of them already settles this */
-	for(const [read, edge] of graph.edgesTo(dots)) {
+	for(const [read, edge] of graph.edgesToWith(dots, EdgeType.Reads)) {
 		if(!DfEdge.includesType(edge, EdgeType.Reads)) {
 			continue;
 		}
@@ -391,7 +389,7 @@ function linkArguments(args: readonly FunctionArgument[], params: readonly RPara
 	const known = unknown.length === 0 ? args : args.filter(a => !unknown.includes(FunctionArgument.getId(a) ?? ''));
 	const matched = matchArgumentsToParameters(graphArgumentNames(known), names);
 	const dots = names.indexOf(DotsParameterName);
-	const elements = dots < 0 ? undefined : elementReadsOf(params[dots].name.info.id, graph);
+	const elements = dots < 0 || !matched.includes(dots) ? undefined : elementReadsOf(params[dots].name.info.id, graph);
 	function link(aid: NodeId, pid: NodeId) {
 		graph.addEdge(aid, pid, EdgeType.DefinesOnCall);
 		graph.addEdge(pid, aid, EdgeType.DefinedByOnCall);

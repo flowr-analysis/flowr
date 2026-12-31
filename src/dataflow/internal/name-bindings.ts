@@ -26,6 +26,7 @@ import { attachNamedIn, loadNodesForNamespace, symbolOrStringName } from './proc
 import { MatchArgs } from '../graph/match-args';
 import { ExitPointType } from '../info';
 import type { DataflowProcessorInformation } from '../processor';
+import { limits } from '../limits';
 
 type AstNode = RNode<ParentInformation>;
 type Frame = NodeId | undefined;
@@ -266,6 +267,8 @@ export interface FunctionValues {
 	readonly steering: readonly AttachedBuiltIn[]
 	/** whether it evaluates to nothing besides {@link steering} */
 	readonly certain:  boolean
+	/** whether there was too much to look at, so any function may be missing */
+	readonly cutShort: boolean
 }
 
 interface Found {
@@ -289,9 +292,6 @@ function include(found: Found, other: Found): void {
 	found.unknown ||= other.unknown;
 }
 
-/** How many nodes answering one question may look at. */
-const MaxSteps = 2000;
-
 /**
  * Finds the functions an expression may evaluate to, independent of the order the program runs in. Function bodies are analyzed before
  * their calls are linked, so the dataflow graph cannot tell this yet.
@@ -310,12 +310,16 @@ class FunctionValueSearch {
 		this.searchPath = REnvironment.cleanOf(program.environment);
 	}
 
+	public isCutShort(): boolean {
+		return this.steps > limits.steps;
+	}
+
 	public search(start: Expressions, found: Found): Found {
 		const todo = [...start];
 		const seen = new Set<NodeId>();
 		while(todo.length > 0) {
 			const node = todo.pop();
-			if(node === undefined || ++this.steps > MaxSteps) {
+			if(node === undefined || ++this.steps > limits.steps) {
 				found.unknown = true;
 			} else if(!seen.has(node.info.id)) {
 				seen.add(node.info.id);
@@ -458,7 +462,7 @@ class FunctionValueSearch {
 		this.knownCalls.set(fn.info.id, calls);
 		const todo = [fn];
 		const seen = new Set<NodeId>();
-		for(let node = todo.pop(); node !== undefined && ++this.steps <= MaxSteps; node = todo.pop()) {
+		for(let node = todo.pop(); node !== undefined && ++this.steps <= limits.steps; node = todo.pop()) {
 			const parent = RNode.directParent(node, this.program.names.idMap);
 			if(seen.has(node.info.id) || parent === undefined) {
 				continue;
@@ -533,11 +537,12 @@ function isParameterBinding({ target }: Binding): boolean {
 
 function functionsOf(program: AnalyzedProgram, search: (s: FunctionValueSearch) => Found): FunctionValues {
 	if(!program.names.maySteer()) {
-		return { steering: [], certain: false };
+		return { steering: [], certain: false, cutShort: false };
 	}
-	const { builtIns, definitions, unknown } = search(new FunctionValueSearch(program));
+	const values = new FunctionValueSearch(program);
+	const { builtIns, definitions, unknown } = search(values);
 	const steering = [...builtIns].filter(needsProcessor);
-	return { steering, certain: !unknown && definitions.size === 0 && steering.length > 0 && steering.length === builtIns.size };
+	return { steering, certain: !unknown && definitions.size === 0 && steering.length > 0 && steering.length === builtIns.size, cutShort: values.isCutShort() };
 }
 
 /**

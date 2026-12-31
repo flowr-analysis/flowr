@@ -33,13 +33,14 @@ import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RParameter } from '../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { isNotUndefined } from '../../util/assert';
-import { memoize } from '../../util/collections/defaultmap';
+import { getOrSet, memoize } from '../../util/collections/defaultmap';
 import { Dataflow } from '../graph/df-helper';
 import { readByEvaluatedCode } from './evaluated-code';
 import { isTemplate, rewrittenDefinitions } from './rewritten-definitions';
 import { DemandSolver } from '../../util/fixpoint';
 import { ProgramOrder } from '../internal/program-order';
 import { callsRunningClosuresAround } from '../internal/process/functions/call/deferred';
+import { limits } from '../limits';
 
 /** How a function treats its parameters: R hands arguments over as promises, so a parameter is strict when calling the function is enough to force it. */
 export interface FunctionStrictness {
@@ -125,6 +126,8 @@ interface StrictnessState {
 	readonly rewritten:  (graph: DataflowGraph) => ReadonlySet<NodeId>
 	/** the definitions a call without a linked target leads back to, see {@link boundParameters} */
 	readonly untargeted: Map<NodeId, readonly NodeId[]>
+	/** the names each definition is bound to, see {@link linksItsName} */
+	readonly boundAs:    Map<NodeId, readonly (BrandedIdentifier | undefined)[]>
 	/** whether a call of a function flowR states nothing about leaves the question open, see {@link FunctionStrictnessesOptions#knownOnly} */
 	readonly knownOnly:  boolean
 	/** the strictness of each definition asked for, a cycle of definitions settled together */
@@ -211,13 +214,14 @@ function strictnessStateOf(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerConte
 		branches:   branchOutcomes(graph, constantBranches ? ctx : undefined, anyCall),
 		rewritten:  memoize(rewrittenDefinitions),
 		untargeted: new Map(),
+		boundAs:    new Map(),
 		knownOnly,
 		solver:     new DemandSolver({
 			transfer:  id => computeStrictness(id, state),
 			equals:    sameStrictness,
 			/* a cycle starts out assuming every parameter is forced: a run that keeps recursing never returns, so that claims nothing */
 			initial:   id => uniform(parametersOf(id, graph), Ternary.Always),
-			rounds:    MaxCycleRounds,
+			rounds:    limits.depth,
 			exhausted: id => uniform(parametersOf(id, graph), Ternary.Maybe)
 		})
 	};
@@ -373,14 +377,16 @@ function boundParameters(call: DataflowGraphVertexFunctionCall, argument: NodeId
 }
 
 /** Whether a function the call is linked to is bound under the name it calls (`outer <- function(y) y`, even if base has an `outer`), not just a method its generic may pick. */
-function linksItsName(call: DataflowGraphVertexFunctionCall, idMap: AstIdMap, graph: DataflowGraph): boolean {
+function linksItsName(call: DataflowGraphVertexFunctionCall, idMap: AstIdMap, { graph, boundAs }: StrictnessState): boolean {
 	const name = Identifier.getName(call.name);
-	return Dataflow.calleeIdsOf(graph, call.id).some(fn => Dataflow.sourcesOf(graph, fn, EdgeType.DefinedBy).some(t => NodeId.recoverBareName(t, idMap) === name));
+	return Dataflow.calleeIdsOf(graph, call.id).some(fn =>
+		getOrSet(boundAs, fn, () => Dataflow.sourcesOf(graph, fn, EdgeType.DefinedBy).map(t => NodeId.recoverBareName(t, idMap))).includes(name)
+	);
 }
 
 /** Whether handing `argument` to `call` forces it. */
 function forcedByCallee(call: DataflowGraphVertexFunctionCall, argument: NodeId, idMap: AstIdMap, state: StrictnessState): Ternary {
-	const ofProgram = linksItsName(call, idMap, state.graph);
+	const ofProgram = linksItsName(call, idMap, state);
 	if(!ofProgram && Dataflow.targetsOf(state.graph, call.id, EdgeType.Calls).some(NodeId.isBuiltIn)) {
 		/* a library function, linked to the methods of the program it may dispatch to on its way, which say nothing of what it does with the argument itself */
 		const index = argumentIndex(call, argument, idMap);
@@ -547,9 +553,6 @@ function parameterIds(definition: NodeId, idMap: AstIdMap | undefined): readonly
 	return RFunctionDefinition.is(node) ? node.parameters.map(p => p.name.info.id) : [];
 }
 
-/** How many rounds a cycle of definitions gets to settle before all of them answer {@link Ternary#Maybe}. */
-const MaxCycleRounds = 8;
-
 function parametersOf(id: NodeId, graph: DataflowGraph): readonly NodeId[] {
 	const vertex = graph.getVertex(id);
 	return DfgVertex.isFunctionDefinition(vertex) ? Object.keys(vertex.params) : [];
@@ -616,7 +619,7 @@ export interface FunctionStrictnessesOptions {
 }
 
 /** Where the promises bound to `params` may be forced: their reads, calls of closures capturing them, and the callees they are handed to. */
-function forcingPointsOf(params: readonly NodeId[], graph: DataflowGraph, idMap: AstIdMap, seen = new Set<NodeId>()): NodeId[] {
+function forcingPointsOf(params: readonly NodeId[], graph: DataflowGraph, idMap: AstIdMap, seen = new Set<NodeId>(), origins = new Map<NodeId, readonly NodeId[]>()): NodeId[] {
 	const found: NodeId[] = [];
 	for(const param of params) {
 		if(seen.has(param)) {
@@ -636,7 +639,7 @@ function forcingPointsOf(params: readonly NodeId[], graph: DataflowGraph, idMap:
 			/* a read in a default hands the promise on (`function(x, y = x)`) to the parameter it is the default of */
 			const defaulted = RRole.parameterDefaultedBy(read, idMap);
 			if(defaulted !== undefined) {
-				for(const at of forcingPointsOf([defaulted], graph, idMap, seen)) {
+				for(const at of forcingPointsOf([defaulted], graph, idMap, seen, origins)) {
 					found.push(at);
 				}
 			}
@@ -644,8 +647,8 @@ function forcingPointsOf(params: readonly NodeId[], graph: DataflowGraph, idMap:
 			for(const holder of Dataflow.sourcesOf(graph, read, EdgeType.Argument)) {
 				const call = graph.getVertex(holder);
 				if(DfgVertex.isFunctionCall(call) && !isBuiltInCall(call)) {
-					const bound = boundParameters(call, read, idMap, graph) ?? [];
-					found.push(holder, ...forcingPointsOf(bound, graph, idMap, seen));
+					const bound = boundParameters(call, read, idMap, graph, origins) ?? [];
+					found.push(holder, ...forcingPointsOf(bound, graph, idMap, seen, origins));
 				} else if(handsOnDots(read, idMap)) {
 					/* the dots are evaluated only by the call they are handed to */
 					found.push(holder);
@@ -705,7 +708,7 @@ export function promiseDependencies(this: void, id: NodeId, info: Pick<DataflowI
 	}
 	const shows = showsWhenForced(id, holders, info, idMap);
 	for(const holder of shows || DfgVertex.isFunctionCall(vertex) ? holders : []) {
-		const forcing = shows ? forcingPointsOfPromise(holder, id, graph, idMap, seen) : [];
+		const forcing = shows ? forcingPointsOf(bindingsOfPromise(holder, id, graph, idMap), graph, idMap, seen) : [];
 		found.push(...DfgVertex.isFunctionCall(graph.getVertex(holder)) ? [holder] : [], ...forcing, ...forcing.flatMap(at => catchersOf(at, idMap, graph)));
 	}
 	return found;
@@ -724,29 +727,35 @@ function catchersOf(this: void, at: NodeId, idMap: AstIdMap, graph: DataflowGrap
 	return found;
 }
 
-/** Where the promise that `holder` (a call handed it, or the binding of a `delayedAssign`) holds and `inner` lies in may be forced. */
-function forcingPointsOfPromise(holder: NodeId, inner: NodeId, graph: DataflowGraph, idMap: AstIdMap, seen?: Set<NodeId>): NodeId[] {
+/** What binds the promise that `holder` (a call handed it, or the binding of a `delayedAssign`) holds and `inner` lies in. */
+function bindingsOfPromise(holder: NodeId, inner: NodeId, graph: DataflowGraph, idMap: AstIdMap, origins?: Map<NodeId, readonly NodeId[]>): readonly NodeId[] {
 	const call = graph.getVertex(holder);
 	if(!DfgVertex.isFunctionCall(call)) {
-		return forcingPointsOf([holder], graph, idMap, seen);
+		return [holder];
 	}
 	const argument = RNode.findEnclosing(inner, idMap, n => n.info.parent === holder);
-	return forcingPointsOf(argument === undefined ? [] : boundParameters(call, argument, idMap, graph) ?? [], graph, idMap, seen);
+	return argument === undefined ? [] : boundParameters(call, argument, idMap, graph, origins) ?? [];
 }
 
-/** Whether an error raised within the promise may be caught where it is forced, as `tryCatch(x, error = ...)` does within the callee. */
-function caughtWhereForced(holder: NodeId, inner: NodeId, graph: DataflowGraph): boolean {
-	const idMap = graph.idMap;
-	return idMap === undefined || forcingPointsOfPromise(holder, inner, graph, idMap).some(at => {
+/** Tells whether an error raised within a promise may be caught where it is forced, as `tryCatch(x, error = ...)` does within the callee. */
+function caughtWhereForced(graph: DataflowGraph): (holder: NodeId, inner: NodeId) => boolean {
+	const { idMap } = graph;
+	if(idMap === undefined) {
+		return () => true;
+	}
+	const origins = new Map<NodeId, readonly NodeId[]>();
+	const isCaught = memoize((binding: NodeId) => forcingPointsOf([binding], graph, idMap, undefined, origins).some(at => {
 		const fn = idMap.get(RNode.findEnclosing(at, idMap, RFunctionDefinition.is) ?? '');
 		return !errorEscapes(at, RFunctionDefinition.is(fn) ? fn.body.info.id : undefined, idMap, graph);
-	});
+	}));
+	return (holder, inner) => bindingsOfPromise(holder, inner, graph, idMap, origins).some(isCaught);
 }
 
 /** Whether an error raised by `inner` within the promise of `holder` surely leaves the holder: the holder always forces it and nowhere catches it. */
 export function promiseRaises(this: void, graph: DataflowGraph, options: FunctionStrictnessesOptions = {}): (holder: NodeId, inner: NodeId) => boolean {
 	const forcing = promiseForcing(graph, options);
-	return (holder, inner) => forcing(holder, inner) === Ternary.Always && !caughtWhereForced(holder, inner, graph);
+	const isCaught = caughtWhereForced(graph);
+	return (holder, inner) => forcing(holder, inner) === Ternary.Always && !isCaught(holder, inner);
 }
 
 /** How surely the holder of a promise forces it, asked for a node `inner` within the promise. */
@@ -848,11 +857,12 @@ export function settleDefinitionsInPromises(this: void, graph: DataflowGraph, { 
 /** Drops the resume of a jump within a promise ({@link ControlFlow.promise}) once the linked holder surely forces it. */
 export function settleJumpsInPromises(this: void, graph: DataflowGraph, topLevel: readonly ExitPoint[], { ctx }: FunctionStrictnessesOptions = {}): void {
 	const forcing = promiseForcing(graph, { ctx });
+	const isCaught = caughtWhereForced(graph);
 	const definitions = graph.verticesOfType(VertexType.FunctionDefinition).map(([, definition]) => definition.exitPoints);
 	for(const exit of [topLevel, ...definitions].flat()) {
 		for(const cd of exit.cds ?? []) {
 			/* a default sits in front of the body in the control flow, but R forces it where the parameter is first read, so the body before that read still runs */
-			if(cd.byPromise === true && Dataflow.hasEdge(graph, exit.nodeId, cd.id, EdgeType.FlowEdge) && !RRole.isParameterName(cd.id, graph.idMap) && forcing(cd.id, exit.nodeId) === Ternary.Always && (exit.type !== ExitPointType.Error || !caughtWhereForced(cd.id, exit.nodeId, graph))) {
+			if(cd.byPromise === true && Dataflow.hasEdge(graph, exit.nodeId, cd.id, EdgeType.FlowEdge) && !RRole.isParameterName(cd.id, graph.idMap) && forcing(cd.id, exit.nodeId) === Ternary.Always && (exit.type !== ExitPointType.Error || !isCaught(cd.id, exit.nodeId))) {
 				graph.removeEdgeType(exit.nodeId, cd.id, EdgeType.FlowEdge);
 			}
 		}

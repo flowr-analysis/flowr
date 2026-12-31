@@ -20,6 +20,7 @@ import { AmbientStateName } from '../../environments/ambient-state-name';
 import { Record } from '../../../util/record';
 import { substituteAsR } from '../../../util/r-regex';
 import type { RNumberValue } from '../../../r-bridge/lang-4.x/convert-values';
+import { limits } from '../../limits';
 
 /** everything after the last separator, with trailing separators dropped first (`a/b/` is `b`, `/` is the empty string) */
 function basename(path: string): string {
@@ -240,9 +241,6 @@ function elementsOf(this: void, id: NodeId, against: BuiltInEvalHandlerArgs): re
 	return values === undefined || values.length === 0 || values.some(v => v.length === 0 || v.some(e => hasOtherFormat(e, against))) ? undefined : values;
 }
 
-/** how many strings a fold may yield, as `paste0(i, j)` of two long loops is no value worth listing */
-const MaxFoldedStrings = 256;
-
 /** what tells the values of the arguments apart: a name holds the same value wherever the call mentions it */
 function pickKey(this: void, arg: RNode<ParentInformation>): NodeId | string {
 	return RSymbol.is(arg) ? arg.lexeme : arg.info.id;
@@ -274,7 +272,7 @@ function foldAcrossValues(this: void, node: RNamedFunctionCall<ParentInformation
 	}
 	const longest = Math.max(1, ...options.values().map(o => Math.max(...o.map(v => v.length))));
 	const collapse = longest === 1 ? null : collapseOf(node, args);
-	if(collapse === undefined || options.values().reduce((n, o) => n * o.length, longest) > MaxFoldedStrings) {
+	if(collapse === undefined || options.values().reduce((n, o) => n * o.length, longest) > limits.alternatives) {
 		return undefined;
 	}
 	const keys = [...options.keys()];

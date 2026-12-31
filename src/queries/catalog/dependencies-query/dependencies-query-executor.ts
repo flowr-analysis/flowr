@@ -1,9 +1,8 @@
-import { executeQueriesOfSameType } from '../../query';
 import { SliceDirection } from '../../../util/slice-direction';
 import { SlicingCriterion } from '../../../slicing/criterion/parse';
 import { Attached, defaultDependencyCategories, type DefaultDependencyCategoryName, type DependenciesQuery, type DependenciesQueryResult, type DependencyCategoryName, type DependencyCategorySettings, type DependencyInfo, getAllCategories } from './dependencies-query-format';
 import { ConsoleStreams, Constant, Unknown } from './dependency-values';
-import type { CallContextQuery, CallContextQueryResult } from '../call-context-query/call-context-query-format';
+import { type CallContextQuery, CallContextQueryDefinition, type CallContextQueryResult } from '../call-context-query/call-context-query-format';
 import { DfgVertex, type DataflowGraphVertexFunctionCall } from '../../../dataflow/graph/vertex';
 import { Identifier, PkgName, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
@@ -122,7 +121,8 @@ async function analyzeCategories(
 
 	const anyFunction = functions.values().some(f => f.length > 0);
 	const queryResults = !anyFunction ? { kinds: {}, '.meta': { timing: 0 } } :
-		await executeQueriesOfSameType<CallContextQuery>(data, functions.entries().flatMap(makeCallContextQuery).toArray());
+		/* directly, as the entries are shared already, and thousands of functions make for a key of more than a megabyte */
+		await CallContextQueryDefinition.executor(data, functions.entries().flatMap(makeCallContextQuery).toArray());
 	const g = getAllCategories(queries, ctx);
 
 	const run: QueryRun = { dataflow, config, normalize, memo: makeFlowMemo(), formals: formalsLookup(dataflow.graph, ctx), revalue: new Map(), opened: new Map() };

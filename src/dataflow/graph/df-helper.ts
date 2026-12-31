@@ -8,7 +8,7 @@ import { emptyGraph } from './dataflowgraph-builder';
 import { getOriginInDfg, type Origin, OriginType } from '../origin/dfg-get-origin';
 import { getAliasesInDfg } from '../origin/dfg-get-aliases';
 import { ValueHolders } from './value-holders';
-import { GraphHelper } from './graph-helper';
+import { GraphHelper, throughSharedEffects } from './graph-helper';
 import { GraphVisualize } from './graph-visualize';
 import { ambientAccessOf, ambientAccessOfFunctions, computeCallGraphSummaries, foldCallGraph, propagateTransitiveSideEffects } from '../internal/process/functions/call/built-in/transitive-side-effects';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -36,6 +36,7 @@ import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RBinaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import { AssignmentKind } from '../environments/default-builtin-config/base-operators';
 
 /** Copies the unknown side effects and ambient accesses of the selected ids of `graph` to `df`. */
 function copySelectedMarks(graph: DataflowGraph, df: DataflowGraph, select: ReadonlySet<NodeId>): DataflowGraph {
@@ -126,17 +127,18 @@ export const Dataflow = {
 	/** The ids at the near end of the incoming edges of `node` that carry any of `types` (empty if there are none). */
 	sourcesOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
 		const found: NodeId[] = [];
-		for(const [source, edge] of graph.edgesTo(node)) {
+		for(const [source, edge] of graph.edgesToWith(node, types)) {
 			if(DfEdge.includesType(edge, types)) {
 				found.push(source);
 			}
 		}
-		return found;
+		return throughSharedEffects(found, types, shared => graph.edgesTo(shared).keys());
 	},
 	/** Whether there is an edge from `from` to `to` that carries any of `types`. */
 	hasEdge(this: void, graph: DataflowGraph, from: NodeId, to: NodeId, types: EdgeType): boolean {
 		const edge = graph.edgesFrom(from).get(to);
-		return edge !== undefined && DfEdge.includesType(edge, types);
+		return (edge !== undefined && DfEdge.includesType(edge, types))
+			|| ((types & EdgeType.SideEffectOnCall) !== 0 && graph.edgesFrom(from).keys().some(NodeId.isSharedEffects) && Dataflow.targetsOf(graph, from, types).includes(to));
 	},
 	/** The function definitions (as nodes of the normalized AST) a call is linked to by a {@link EdgeType.Calls} edge, see {@link Dataflow.calleeIdsOf}. */
 	calleeDefinitionsOf(this: void, graph: DataflowGraph, call: NodeId): RFunctionDefinition<ParentInformation>[] {
@@ -270,8 +272,7 @@ export const Dataflow = {
 			return false;
 		}
 		const assignment = RNode.findEnclosing(id, graph.idMap, RBinaryOp.is);
-		const operator = assignment === undefined ? undefined : (graph.idMap.get(assignment) as RBinaryOp | undefined)?.operator;
-		return operator === '<<-' || operator === '->>';
+		return assignment !== undefined && RBinaryOp.assignment(graph.idMap.get(assignment))?.kind === AssignmentKind.Super;
 	},
 	/** Whether only one of the conditions has to hold: past `if(a) if(b) return()` either `a` or `b` was false, although `b` was only asked if `a` was true. */
 	needsOnlyOneOf(this: void, conditions: readonly ControlDependency[], graph: DataflowGraph): boolean {

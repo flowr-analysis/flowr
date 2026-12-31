@@ -5,7 +5,7 @@ import type { BuiltInFnInfo } from '../../../../../environments/built-in-props';
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RFunctionCall, type RNamedFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
@@ -15,7 +15,7 @@ import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/mod
 import { RRole } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 import type { LocalFunctionConfiguration } from './built-in-local';
 import { type DataflowGraph, FunctionArgument } from '../../../../../graph/graph';
-import { type DataflowGraphVertexFunctionDefinition, type DataflowGraphVertexInfo, type DeferredEnvOp, DfgVertex, EnvOpKind } from '../../../../../graph/vertex';
+import { type DataflowGraphVertexFunctionDefinition, type DataflowGraphVertexInfo, type DeferredEnvOp, DfgVertex, VertexType, EnvOpKind } from '../../../../../graph/vertex';
 import { EdgeType } from '../../../../../graph/edge';
 import { Dataflow } from '../../../../../graph/df-helper';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
@@ -31,18 +31,24 @@ import { recordFound } from '../../../../linker';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../../../../project/context/flowr-analyzer-context';
 import { StackEnvKind } from '../../../../../environments/default-builtin-config/shared-configs';
 import { callerGenerationsOf, stackEnvKindOf } from './built-in-stack-env';
-import { environmentInField, rootOfField, EnvironmentProducers, holdsValueOf, MaxObjectDepth, rebindAliases, rebindHolders, seenFrom } from './built-in-envir-utils';
+import { environmentInField, rootOfField, EnvironmentProducers, holdsValueOf, rebindAliases, rebindHolders, seenFrom } from './built-in-envir-utils';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
-import { noteOwnMethod } from './built-in-expression-list';
-import { DefaultMap, memoize } from '../../../../../../util/collections/defaultmap';
+import { cannotBeFunction, noteOwnMethod } from './built-in-expression-list';
+import type { ExtendedAssignmentConfiguration } from './built-in-assignment';
+import { DefaultMap, getOrSet, memoize } from '../../../../../../util/collections/defaultmap';
 import { type AnswersByVertex, DerivedAnswers } from '../../../../../graph/graph-view';
 import { resolveListToEnvState } from './built-in-list';
+import { closure } from '../../../../../../util/fixpoint';
+import { limits } from '../../../../../limits';
+import { AssignmentKind } from '../../../../../environments/default-builtin-config/base-operators';
 
 const OpOfProcessor: Partial<Record<BuiltInProcName, EnvOpKind>> = {
-	[BuiltInProcName.Assignment]: EnvOpKind.Define,
-	[BuiltInProcName.Get]:        EnvOpKind.Read,
-	[BuiltInProcName.Rm]:         EnvOpKind.Remove
+	[BuiltInProcName.Assignment]:     EnvOpKind.Define,
+	[BuiltInProcName.AssignmentLike]: EnvOpKind.Define,
+	[BuiltInProcName.ListToEnv]:      EnvOpKind.Define,
+	[BuiltInProcName.Get]:            EnvOpKind.Read,
+	[BuiltInProcName.Rm]:             EnvOpKind.Remove
 };
 
 /** The formal of `rm` naming what it removes by value, its `...` names them unevaluated. */
@@ -54,7 +60,20 @@ export function deferredEnvOps<OtherInfo>(roots: Iterable<NodeId>, graph: Datafl
 	return ops.length > 0 ? ops : undefined;
 }
 
-function envOpsOf<OtherInfo>(id: NodeId, graph: DataflowGraph, { environment, completeAst: { idMap } }: DataflowProcessorInformation<OtherInfo & ParentInformation>): readonly DeferredEnvOp[] | DeferredEnvOp | undefined {
+/** What the configurations of the calls working on an environment state in common. */
+interface EnvOpConfiguration extends BuiltInFnInfo, Partial<ExtendedAssignmentConfiguration> {
+	readonly returnsValue?: boolean
+}
+
+/** The names `list2env(list(a = 1), envir)` and `env_bind(envir, a = 1)` bind, none if they are not all written down or one of their values is not `plain`. */
+function namesListed(node: RNamedFunctionCall<ParentInformation>, bound: ReturnType<typeof FunctionSemantics.call.match.toNames<ParentInformation>>, envir: RNode<ParentInformation>, plain: (value: RNode<ParentInformation>) => boolean): BrandedIdentifier[] {
+	const list = RArgument.valueOf(bound.get('x'));
+	const elements = bound.has('x') ? RFunctionCall.isNamed(list, 'list') ? list.arguments : [] : node.arguments.filter(a => RArgument.valueOf(a) !== envir);
+	const names = elements.map(e => RArgument.isEmpty(e) || e.value === undefined || !plain(e.value) ? undefined : e.name?.content).filter(isNotUndefined);
+	return names.length === elements.length ? names : [];
+}
+
+function envOpsOf<OtherInfo>(id: NodeId, graph: DataflowGraph, { environment, ctx, completeAst: { idMap } }: DataflowProcessorInformation<OtherInfo & ParentInformation>): readonly DeferredEnvOp[] | DeferredEnvOp | undefined {
 	const vertex = graph.getVertex(id);
 	const node = idMap.get(id);
 	if(DfgVertex.hasOrigin(vertex, BuiltInProcName.TableAssignment)) {
@@ -81,14 +100,19 @@ function envOpsOf<OtherInfo>(id: NodeId, graph: DataflowGraph, { environment, co
 		return evaluatedOps(node, builtIn.processorName === BuiltInProcName.Local ? builtIn.config : undefined, graph, idMap, environment);
 	}
 	const kind = builtIn?.processorName === undefined ? undefined : OpOfProcessor[builtIn.processorName];
-	const config: (BuiltInFnInfo & { readonly targetVariable?: boolean, readonly returnsValue?: boolean }) | undefined = builtIn?.config;
-	if(kind === undefined || config?.sig === undefined || (kind === EnvOpKind.Define && config.targetVariable !== true)) {
+	const config: EnvOpConfiguration | undefined = builtIn?.config;
+	const listed = builtIn?.processorName === BuiltInProcName.ListToEnv;
+	if(kind === undefined || config?.sig === undefined || (kind === EnvOpKind.Define && !listed && (config.targetVariable !== true || config.registers || config.callsSource || config.quoteSource))) {
 		return undefined;
 	}
 	const formals = config.sig.map(([name]) => name);
 	const bound = FunctionSemantics.call.match.toNames(node.arguments, formals);
-	const named = RArgument.valueOf(bound.get(kind === EnvOpKind.Remove ? RemovedByValue : formals[0]));
-	const envir = RArgument.valueOf(bound.get('envir'));
+	const named = RArgument.valueOf(bound.get(kind === EnvOpKind.Remove ? RemovedByValue : config.target?.name ?? formals[0]));
+	const envir = RArgument.valueOf(bound.get(config.environmentArg ?? 'envir'));
+	if(listed) {
+		const names = envir !== undefined && isOfCaller(envir, environment, graph, idMap) ? namesListed(node, bound, envir, value => cannotBeFunction(value, environment, graph, ctx)) : [];
+		return names.length === 0 || envir === undefined ? undefined : { id, kind, names: [], literals: names, envir: envir.info.id, returns: false };
+	}
 	/* `rm` takes the names in its `...` as written */
 	const literals = kind === EnvOpKind.Remove ? node.arguments.flatMap(a => RArgument.isEmpty(a) || (a.name !== undefined && formals.includes(a.name.content)) ? [] : [symbolOrStringName(a.value)]) : [];
 	const computed = named !== undefined && !RString.is(named);
@@ -103,7 +127,7 @@ function envOpsOf<OtherInfo>(id: NodeId, graph: DataflowGraph, { environment, co
 		names:    named === undefined ? [] : [named.info.id],
 		literals: literals as BrandedIdentifier[],
 		envir:    envir.info.id,
-		value:    kind === EnvOpKind.Define ? RArgument.valueOf(bound.get(formals[1]))?.info.id : undefined,
+		value:    kind === EnvOpKind.Define ? RArgument.valueOf(bound.get(config.source?.name ?? formals[1]))?.info.id : undefined,
 		returns:  config.returnsValue !== false
 	};
 }
@@ -144,8 +168,9 @@ function evaluatedOps(node: RFunctionCall<ParentInformation>, local: LocalFuncti
 /** `env$x <- value` or `env[["x"]] <- value` (`environment(f)$x <- value` alike) in a body where `env` (`f`) is a parameter: the call decides whether it writes into an environment the caller holds or into a copy of a list, see {@link EnvOpKind.Replace}. */
 function replacementOf(id: NodeId, node: RNode<ParentInformation> | undefined, graph: DataflowGraph, idMap: AstIdMap, environment: REnvironmentInformation): DeferredEnvOp | undefined {
 	const access: RAccess<ParentInformation> | undefined = RAccess.is(node) ? node : undefined;
-	const assignment = access && RNode.directParent(access, idMap);
-	const value = RBinaryOp.is(assignment) && assignment.lhs === access && ReplacedBy.has(assignment.operator) ? (assignment as RBinaryOp<ParentInformation>).rhs : undefined;
+	const assigned = RBinaryOp.assignment(access && RNode.directParent(access, idMap));
+	/* `<<-` replaces beyond the frame of the body */
+	const value = assigned?.target === access && assigned?.kind === AssignmentKind.Local ? assigned.value : undefined;
 	const root = rootOf(access?.accessed);
 	/* the environment is a variable, an element of one (`l$env$n <- v`), or the frame of the closure one holds (`environment(f)$n <- v`) */
 	const target = value !== undefined && (root !== undefined || frameOf(access?.accessed) !== undefined) ? access : undefined;
@@ -175,8 +200,6 @@ function callerAccessOf(id: NodeId, node: RNode<ParentInformation> | undefined, 
 	return ofCaller ? { id, kind: EnvOpKind.Read, ...namesOfField(access, field), envir: access.accessed.info.id, returns: true } : undefined;
 }
 
-/** the assignments a replacement rebinds its target in the frame of the body with */
-const ReplacedBy: ReadonlySet<BrandedIdentifier> = new Set(['<-', '=']);
 /** the accesses naming a single variable of an environment */
 const FieldAccess: ReadonlySet<BrandedIdentifier> = new Set(['$', '[[']);
 
@@ -192,9 +215,14 @@ function isOfCaller(node: RNode<ParentInformation>, environment: REnvironmentInf
 	return heldByParameter(node.info.id, graph, idMap) || callerGenerations(node, environment, graph, idMap) !== undefined;
 }
 
-/** What `id` reads, the target of a replacement (`env$x <- v`) reads the variable it rebinds besides the replacement itself. */
-function readBindings(id: NodeId, graph: DataflowGraph): NodeId[] {
-	return Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => !DfgVertex.isFunctionCall(graph.getVertex(t)));
+/** What `id` reads, which for a variable changed before (`env$x <- v`) is what it was bound to first, as it still holds the same environment. */
+function readBindings(id: NodeId, graph: DataflowGraph, passed?: Set<NodeId>): NodeId[] {
+	const isChange = (t: NodeId) => t === id || isPartialDefinition(graph.getVertex(t));
+	const bindings = closure([id], at => isChange(at) ? Dataflow.targetsOf(graph, at, EdgeType.Reads).filter(t => !DfgVertex.isFunctionCall(graph.getVertex(t))) : []);
+	for(const at of bindings) {
+		passed?.add(at);
+	}
+	return bindings.values().filter(b => !isChange(b)).toArray();
 }
 
 /** How many calls up the frame `node` names lies: 1 for the caller (`parent.frame()`, directly or by a variable bound to it only), `n` for `parent.frame(n)` with a constant `n`, `undefined` for any other environment. */
@@ -249,9 +277,9 @@ export interface Run {
 }
 
 /** The parameter of the function run that `id` reads, if it reads just that. */
-function parameterReadBy(id: NodeId, { fn, graph }: Run): NodeId | undefined {
+function parameterReadBy(id: NodeId, { fn, graph }: Run, passed?: Set<NodeId>): NodeId | undefined {
 	const vertex = graph.getVertex(id);
-	const bindings = DfgVertex.isUse(vertex) || (DfgVertex.isVariableDefinition(vertex) && vertex.par) ? readBindings(id, graph) : [];
+	const bindings = DfgVertex.isUse(vertex) || (DfgVertex.isVariableDefinition(vertex) && vertex.par) ? readBindings(id, graph, passed) : [];
 	return bindings.length === 1 && Object.hasOwn(fn.params, bindings[0]) ? bindings[0] : undefined;
 }
 
@@ -378,13 +406,15 @@ interface ExpressionInRun {
 }
 
 /** What `id` has its value from, following the variables of the functions run and what their calls hand over. */
-function sourceIn(id: NodeId, run: Run | undefined, { graph, idMap }: Pick<Run, 'graph' | 'idMap'>, depth = 0): ExpressionInRun | undefined {
+function sourceIn(id: NodeId, run: Run | undefined, { graph, idMap }: Pick<Run, 'graph' | 'idMap'>, passed = new Set<NodeId>()): ExpressionInRun | undefined {
 	const node = idMap.get(id);
-	if(node === undefined || depth > MaxObjectDepth) {
+	if(node === undefined || passed.has(id)) {
 		return undefined;
-	} else if(!RSymbol.is(node)) {
+	}
+	passed.add(id);
+	if(!RSymbol.is(node)) {
 		const returned = RFunctionCall.is(node) || RAccess.is(node) ? [] : Dataflow.targetsOf(graph, id, EdgeType.Returns);
-		return returned.length === 1 ? sourceIn(returned[0], run, { graph, idMap }, depth + 1) : { node, run };
+		return returned.length === 1 ? sourceIn(returned[0], run, { graph, idMap }, passed) : { node, run };
 	} else if(run === undefined) {
 		return { node };
 	}
@@ -395,12 +425,12 @@ function sourceIn(id: NodeId, run: Run | undefined, { graph, idMap }: Pick<Run, 
 	}
 	const from = parameter !== undefined ? handedTo(parameter, run) : bindings.flatMap(b => Dataflow.assignedValueOf(b, graph) ?? []);
 	return from.length !== 1 || bindings.length > 1 || (parameter !== undefined && !run.direct && run.outer === undefined) ? undefined
-		: sourceIn(from[0], parameter === undefined ? run : run.outer, { graph, idMap }, depth + 1);
+		: sourceIn(from[0], parameter === undefined ? run : run.outer, { graph, idMap }, parameter === undefined ? passed : undefined);
 }
 
 /** The variables holding the environment `id` names in the function `run`, as `environment` knows them at the call being linked. */
 function environmentsAt(id: NodeId, run: Run | undefined, ast: Pick<Run, 'graph' | 'idMap'>, environment: REnvironmentInformation, depth = 0): readonly EnvHolderDefinition[] | undefined {
-	const source = depth > MaxObjectDepth ? undefined : sourceIn(id, run, ast);
+	const source = depth > limits.depth ? undefined : sourceIn(id, run, ast);
 	if(source === undefined) {
 		return undefined;
 	} else if(RSymbol.is(source.node)) {
@@ -620,10 +650,10 @@ function applyOp(op: DeferredEnvOp, value: NodeId | undefined, names: readonly B
 /** Whether the call `call` of `fn` replayed the replacement or assignment `write` of its body (see {@link EnvOpKind.Replace} and {@link EnvOpKind.Define}) into the environment it hands over, so what it writes is known there. */
 export function replayedAt(write: NodeId, fn: DataflowGraphVertexFunctionDefinition, call: NodeId, graph: DataflowGraph): boolean {
 	const op = fn.envOps?.find(o => o.id === write && (o.kind === EnvOpKind.Replace || o.kind === EnvOpKind.Define));
-	if(op?.value === undefined || graph.idMap === undefined) {
+	if(op === undefined || graph.idMap === undefined) {
 		return false;
 	}
-	const value = valueAt(op.value, { fn, via: call, direct: true, graph, idMap: graph.idMap });
+	const value = op.value === undefined ? op.id : valueAt(op.value, { fn, via: call, direct: true, graph, idMap: graph.idMap });
 	return Dataflow.hasEdge(graph, value, call, EdgeType.SideEffectOnCall);
 }
 
@@ -657,7 +687,7 @@ enum HeldByVariable {
 
 /**
  * What linking the calls of a program asks for a call and an operation on the frame of its caller. A function hands an operation on once for each
- * place reading the parameter it changes, and each of its calls replays them all, so the same is asked very often.
+ * parameter it changes, and each of its calls replays them all, so the same is asked very often.
  * Every answer holds until the graph changes where it was taken from, see {@link DerivedAnswers}.
  */
 export class CallerFrameLinks {
@@ -667,11 +697,18 @@ export class CallerFrameLinks {
 	/** by the function, for an expression in it */
 	private readonly held = new DefaultMap<NodeId, AnswersByVertex<readonly NodeId[]>>(() => new Map());
 	private readonly generations = new DefaultMap<NodeId, AnswersByVertex<number | undefined>>(() => new Map());
+	/** by the function, for an expression in it, the parameter with a default it reads */
+	private readonly defaults = new DefaultMap<NodeId, AnswersByVertex<NodeId | undefined>>(() => new Map());
 	/** by the parameter, for a call */
 	private readonly handed = new DefaultMap<NodeId, AnswersByVertex<readonly NodeId[]>>(() => new Map());
 	private readonly variables: AnswersByVertex<HeldByVariable> = new Map();
 	/** by the change, for a call, whether the change of a variable it hands over was handed on */
 	private readonly replayed = new DefaultMap<string, DefaultMap<NodeId, Map<NodeId, boolean>>>(() => new DefaultMap(() => new Map<NodeId, boolean>()));
+
+	/** by the {@link CallerFrameLinks#sharedBy|effects} they share, the changes standing in for others */
+	public readonly standIns = new Map<NodeId, NodeId>();
+	/** by the function, the operations its calls replay */
+	private readonly operations = new Map<NodeId, Set<string>>();
 
 	constructor(graph: DataflowGraph) {
 		this.namedIn = namesOfFrames(graph.idMap);
@@ -687,11 +724,18 @@ export class CallerFrameLinks {
 	/** See {@link callerGenerations}. */
 	public callerGenerations(id: NodeId, { id: fn, subflow: { environment } }: DataflowGraphVertexFunctionDefinition, idMap: AstIdMap): number | undefined {
 		return this.answers.answer(this.generations.get(fn), id, passed => {
-			for(const at of [id, ...readBindings(id, this.graph)]) {
-				passed.add(at);
-			}
+			readBindings(id, this.graph, passed);
 			return callerGenerations(idMap.get(id), environment, this.graph, idMap);
 		});
+	}
+
+	/** See {@link unhandedDefault}. */
+	public unhandedDefault(id: NodeId, run: Run): RNode<ParentInformation> | undefined {
+		const parameter = this.answers.answer(this.defaults.get(run.fn.id), id, passed => {
+			const read = parameterReadBy(id, run, passed);
+			return read === undefined || defaultOf(read, run.idMap) === undefined ? undefined : read;
+		});
+		return parameter === undefined || this.handedTo(parameter, run).length > 0 ? undefined : defaultOf(parameter, run.idMap);
 	}
 
 	/** See {@link handedTo}. */
@@ -701,11 +745,25 @@ export class CallerFrameLinks {
 
 	public heldBy(variable: NodeId, idMap: AstIdMap): HeldByVariable {
 		return this.answers.answer(this.variables, variable, passed => {
-			passed.add(variable);
-			const bindings = readBindings(variable, this.graph);
+			const bindings = readBindings(variable, this.graph, passed);
 			return bindings.some(b => RRole.isParameterName(b, idMap)) ? HeldByVariable.Parameter
 				: bindings.some(nodeId => holdsValueOf({ nodeId }, this.graph, EnvironmentProducers, passed)) ? HeldByVariable.Environment : HeldByVariable.Other;
 		});
+	}
+
+	/** Whether the calls of `fn` do not replay `op` yet, they count as doing so from now on. One in-place change stands for all places reading the same bindings, but each write counts, see {@link readArgumentContents}. */
+	public handsOnAnew({ id: fn, envOps }: DataflowGraphVertexFunctionDefinition, op: DeferredEnvOp): boolean {
+		const keyOf = ({ id, kind, envir, generations }: DeferredEnvOp) => `${id} ${generations} ${(kind === EnvOpKind.ChangeInPlace && readBindings(envir, this.graph).sort().join()) || envir}`;
+		const known = getOrSet(this.operations, fn, () => new Set(envOps?.map(keyOf)));
+		const size = known.size;
+		return known.add(keyOf(op)).size > size;
+	}
+
+	/** The {@link NodeId.sharedEffects} of all changes of `fn` that work on what `op` does, `undefined` if they may define names in the frame of a caller handing nothing over. */
+	public sharedBy({ id: fn, subflow: { environment } }: DataflowGraphVertexFunctionDefinition, { kind, envir, within }: DeferredEnvOp, idMap: AstIdMap): NodeId | undefined {
+		const bindings = readBindings(envir, this.graph);
+		return kind === EnvOpKind.Read || kind === EnvOpKind.Remove || bindings.some(b => frameGenerations(defaultOf(b, idMap), environment) !== undefined) ? undefined
+			: NodeId.sharedEffects(`${fn}-${kind}-${within !== undefined}-${bindings.sort().join('-') || envir}`);
 	}
 
 	/** Whether the `change` was not yet replayed like this for the `variable` the call `via` hands over. Replaying it again adds nothing, as linking the calls removes none of the edges and operations it adds. */
@@ -732,7 +790,7 @@ export function linkCallerFrameWrites(call: NodeId, fn: DataflowGraphVertexFunct
 			continue;
 		}
 		const generations = op.kind === EnvOpKind.Remove ? undefined
-			: op.generations ?? links.callerGenerations(op.envir, fn, idMap) ?? callerGenerations(unhandedDefault(op.envir, run), fn.subflow.environment, graph, idMap);
+			: op.generations ?? links.callerGenerations(op.envir, fn, idMap) ?? callerGenerations(links.unhandedDefault(op.envir, run), fn.subflow.environment, graph, idMap);
 		if(generations === undefined) {
 			if(op.kind === EnvOpKind.Define || op.kind === EnvOpKind.Replace) {
 				linkChangeInFrame(op, run, frame, ctx, links);
@@ -801,7 +859,7 @@ function linkChangeInFrame(op: DeferredEnvOp, run: Run, frame: RFunctionDefiniti
 			const reads = readsIn(links.namedIn(frame), new Set([Identifier.getName(node.content)]), graph).filter(id => id !== node.info.id);
 			for(const change of new Set([op.id, value])) {
 				linkToCall(change, via, graph, idMap);
-				for(const id of reads) {
+				for(const id of NodeId.isSharedEffects(change) ? [] : reads) {
 					graph.addEdge(id, change, EdgeType.Reads);
 				}
 			}
@@ -815,8 +873,24 @@ function linkChangeInFrame(op: DeferredEnvOp, run: Run, frame: RFunctionDefiniti
 /** Registers `op` with the function `fn`, so the calls of it, linked already or later, replay it in their frame in turn; a call linked already replayed the others when they were registered, so it replays just this one. */
 function handOnToCallers(op: DeferredEnvOp, fn: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, links: CallerFrameLinks): void {
 	const definition = graph.getVertex(fn);
-	if(!DfgVertex.isFunctionDefinition(definition) || definition.envOps?.some(o => o.id === op.id && o.envir === op.envir && o.generations === op.generations)) {
+	if(!DfgVertex.isFunctionDefinition(definition) || !links.handsOnAnew(definition, op)) {
 		return;
+	}
+	const effects = graph.idMap === undefined || (definition.envOps?.length ?? 0) < limits.alternatives ? undefined : links.sharedBy(definition, op, graph.idMap);
+	if(effects !== undefined) {
+		/* the callers read the stand-in, which leads to all changes, and all of them depend on the calls it does */
+		graph.addVertex({ tag: VertexType.Value, id: effects, cds: undefined }, undefined);
+		const standIn = getOrSet(links.standIns, effects, () => op.id);
+		for(const change of op.value === undefined ? [op.id] : [op.id, op.value]) {
+			graph.addEdge(change, effects, EdgeType.SideEffectOnCall);
+			if(change !== standIn && !NodeId.isSharedEffects(change)) {
+				graph.addEdge(standIn, change, EdgeType.Reads);
+			}
+		}
+		if(op.id !== standIn) {
+			return;
+		}
+		op = { ...op, value: effects };
 	}
 	(definition as Writable<typeof definition>).envOps = [...definition.envOps ?? [], op];
 	for(const caller of Dataflow.sourcesOf(graph, fn, EdgeType.Calls)) {

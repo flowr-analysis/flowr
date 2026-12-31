@@ -1,3 +1,4 @@
+import { handleUnknownSideEffect } from '../../../../graph/unknown-side-effect';
 import { RArgument } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import type { DataflowProcessorInformation } from '../../../../processor';
 import { hidesBody, readsAllAmbientState } from './built-in/built-in-ambient-state';
@@ -168,12 +169,14 @@ export function processNamedCall<OtherInfo>(
 	const toRun = new Set<AttachedBuiltIn>(outer?.steering);
 	/* within a function, a call may still resolve to a user function where the function is called, so only the top level knows an unresolved call goes to a function we cannot see */
 	let unknownBody = resolved.length === 0 && data.environment.level === 0;
+	/* a search for what the name holds that gave up may have missed any function */
+	let anyFunction = false;
 	for(const resolvedFunction of resolved) {
 		const isBuiltIn = resolvedFunction.type === ReferenceType.BuiltInFunction && typeof resolvedFunction.processor === 'function';
 		/* a call through an attached export is not built-in only, but flowR's definition of it processes it */
 		const own = NameBindings.builtInOf(resolvedFunction, data.ctx.env);
 		if(own === undefined) {
-			const { steering, certain } = NameBindings.heldBy(resolvedFunction.definedAt, data);
+			const { steering, certain, cutShort } = NameBindings.heldBy(resolvedFunction.definedAt, data);
 			for(const j of steering) {
 				toRun.add(j);
 			}
@@ -181,6 +184,7 @@ export function processNamedCall<OtherInfo>(
 				continue;
 			}
 			defaultProcessor = true;
+			anyFunction ||= cutShort;
 			/* a user function's body states what it reads itself */
 			unknownBody ||= hidesBody(resolvedFunction) || rewrittenByReplacement(resolvedFunction, data);
 			continue;
@@ -219,6 +223,9 @@ export function processNamedCall<OtherInfo>(
 		markAsOnlyBuiltIn(information.graph, rootId, keepEnvironment);
 	}
 	/* a function whose body we do not see may read any option or draw on the device */
+	if(anyFunction && information !== undefined) {
+		handleUnknownSideEffect(information.graph, information.environment, rootId);
+	}
 	if(information !== undefined && (unknownBody || packageFn)) {
 		/* a function handed in as a parameter may be anything, `runif` included, and a function handed a function may call it; otherwise a package function draws only if flowR states it does */
 		const draws = resolved.some(r => isReferenceType(r.type, ReferenceType.Parameter | ReferenceType.Argument) || rewrittenByReplacement(r, data)) || args.some(a => handsOverFunction(a, data));

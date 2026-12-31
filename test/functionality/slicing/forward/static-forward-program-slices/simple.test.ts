@@ -1,5 +1,7 @@
-import { assertSlicedF, assumeLoadedPackages, withShell } from '../../../_helper/shell';
+import { assertSliced, assertSlicedF, assumeLoadedPackages, withShell } from '../../../_helper/shell';
 import { describe } from 'vitest';
+import { FlowrConfig } from '../../../../../src/config';
+import { DefaultLimits, type DataflowLimitValues } from '../../../../../src/dataflow/limits';
 import { label } from '../../../_helper/label';
 import { BuiltInOperators } from '../../../../../src/dataflow/environments/default-builtin-config/base-operators';
 
@@ -259,6 +261,37 @@ plot(b$v)`;
 		for(const assignment of ['v[[x]] <- 3', 'v[2] <- x', 'v$u[2] <- x', 'x -> v$n', 'v$n <- v$n + x']) {
 			assertSlicedF(label(assignment, ['name-normal', 'replacement-functions']),
 				shell, `x <- 1\nv <- list()\n${assignment}`, ['1@x'], `x <- 1\n${assignment}`);
+		}
+	});
+
+	describe('Past any limit, the slice misses nothing', () => {
+		for(const limit of [undefined, ...Object.keys(DefaultLimits) as (keyof DataflowLimitValues)[]]) {
+			const flowrConfig = FlowrConfig.setInConfig(FlowrConfig.default(), 'solver.limits', limit === undefined ? {} : { [limit]: 1 });
+			/* `u` is made by a package, so it may write into the environment it is handed */
+			assertSlicedF(label(`package function writing an environment, ${limit}`, ['name-normal', 'function-calls']),
+				shell, 'library(inline)\nu <- cfunction(body = "x")\ne <- new.env()\nu(e)\nprint(e$x)', ['4@u'], 'u(e)\nprint(e$x)', { flowrConfig });
+			assertSlicedF(label(`calls writing in turn, ${limit}`, ['name-normal', 'function-calls']),
+				shell, 'e <- mk()\nf(e)\nprint(e)\ng(e)\nprint(e)', ['2@f'], 'f(e)\nprint(e)\ng(e)\nprint(e)', { flowrConfig });
+			assertSlicedF(label(`calls after a read, ${limit}`, ['name-normal', 'function-calls']),
+				shell, 'e <- mk()\nf(e)\nprint(e)\ng(e)\nprint(e)', ['4@g'], 'g(e)\nprint(e)', { flowrConfig });
+			assertSlicedF(label(`globals written two calls down, ${limit}`, ['name-normal', 'function-calls', 'super-left-assignment']),
+				shell, 's <- 0\nf <- function(a) { s <<- a; t <<- a }\ng <- function(a) f(a)\nx <- 5\ng(x)\nprint(t)\nprint(1)', ['4@x'],
+				'f <- function(a) {\n        s <<- a\n        t <<- a\n    }\ng <- function(a) f(a)\nx <- 5\ng(x)\nprint(t)', { flowrConfig });
+			assertSliced(label(`globals written again after a read, ${limit}`, ['name-normal', 'function-calls', 'super-left-assignment']),
+				shell, 'f <- function() { s <<- 1; t <<- 2; NULL }\ng <- function() f()\ng()\nprint(t)\ng()', ['4@print'],
+				'f <- function() t <<- 2\ng <- function() f()\ng()\nprint(t)', { flowrConfig });
+			assertSliced(label(`environment handed on and written by functions, ${limit}`, ['name-normal', 'function-calls', 'dollar-access']),
+				shell, 'mk <- function(v) { e <- new.env(); e$a <- v; e }\nid <- function(z) z\nx <- id(mk(1))\nset <- function(e, v) e$a <- v\nset(x, 10)\nu <- 4\nprint(x$a)', ['7@print'],
+				'mk <- function(v) {\n        e <- new.env()\n        e$a <- v\n        e\n    }\nid <- function(z) z\nx <- id(mk(1))\nset <- function(e, v) e$a <- v\nset(x, 10)\nprint(x$a)', { flowrConfig, expectedOutput: '[1] 10' });
+			assertSlicedF(label(`fields written two calls down, ${limit}`, ['name-normal', 'function-calls', 'dollar-access']),
+				shell, 'f <- function(e, v) { e$a <- 1; e$b <- v; e$c <- 3 }\ng <- function(e, v) f(e, v)\ne <- new.env()\nx <- 5\ng(e, x)\nprint(e$b)\nprint(1)', ['4@x'],
+				'f <- function(e, v) {\n        e$a <- 1\n        e$b <- v\n        e$c <- 3\n    }\ng <- function(e, v) f(e, v)\nx <- 5\ng(e, x)\nprint(e$b)', { flowrConfig });
+			assertSlicedF(label(`names written for the calling function, ${limit}`, ['name-normal', 'function-calls', 'environment-sharing']),
+				shell, 'w <- function(env = parent.frame()) { assign("p", 1, envir = env); assign("q", 2, envir = env); env$r <- 3 }\ng <- function() { w(); p + q }\nh <- function(e) { w(e); e$r }\nk <- function() { m <- new.env(); h(m); m$p }\ng()\nk()', ['2@g'],
+				'w <- function(env=parent.frame()) {\n        assign("p", 1, envir = env)\n        assign("q", 2, envir = env)\n        env$r <- 3\n    }\ng <- function() {\n        w()\n        p + q\n    }\nh <- function(e) {\n        w(e)\n        e\n    }\nk <- function() {\n        h(m)\n        m\n    }\ng()\nk()', { flowrConfig });
+			assertSliced(label(`columns added two calls down, ${limit}`, ['name-normal', 'function-calls']),
+				shell, 'library(data.table)\nup <- function(d) { d[, a := 1]; d[, b := 2]; d[, c := 3] }\nup2 <- function(t) { up(t); t[, e := 4] }\nf <- function() {\n  dt <- data.table(x = 1)\n  up2(dt)\n  print(dt)\n}\nf()', ['7@print'],
+				'library(data.table)\nup <- function(d) {\n        d[, a := 1]\n        d[, b := 2]\n        d[, c := 3]\n    }\nup2 <- function(t) {\n        up(t)\n        t[, e := 4]\n    }\nf <- function() {\n        dt <- data.table(x = 1)\n        up2(dt)\n        print(dt)\n    }', { flowrConfig });
 		}
 	});
 }));

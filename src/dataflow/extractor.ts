@@ -1,3 +1,4 @@
+import { isNotUndefined, guardNesting  } from '../util/assert';
 import { RPath } from '../util/files';
 import type { Writable } from 'ts-essentials';
 import path from 'path';
@@ -48,7 +49,7 @@ import { dataflowLogger } from './logger';
 import { type DataflowBudgetTracker, GasFeatureKey, GasLevel, GasWikiRef, withDataflowBudget } from '../gas';
 import { DefaultTransitiveSideEffectRounds } from '../config';
 import { Dataflow, ProvenanceEdges } from './graph/df-helper';
-import { closure, ReachSummaries } from '../util/fixpoint';
+import { ReachSummaries } from '../util/fixpoint';
 import { Monoid } from '../util/monoid';
 import { mayForce } from './internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName, MessageSinks, OutputSinks } from './environments/ambient-state-name';
@@ -66,7 +67,6 @@ import { ArgProp, FnSig, SemanticCallTag, type BuiltInFnInfo } from './environme
 import { type BuiltInIndex, callFnProps, queryFnProps } from './environments/query-fn-props';
 import { Resolve } from './environments/resolve-helper';
 import { reachableTo } from '../control-flow/happens-before';
-import { guardNesting } from '../util/assert';
 import type { CallContext } from './eval/resolve/alias-tracking';
 import { NodeValue } from './eval/resolve/node-value';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -80,6 +80,7 @@ import { Record } from '../util/record';
 import { instrumentDataflowProgress } from './instrument/instrument-dataflow-progress';
 import { AnalysisPhase } from '../project/analysis-progress';
 import { setMaxOverlayDepth } from './environments/frame-memory';
+import { limits, useLimitsOf } from './limits';
 
 /** The best friend of {@link produceDataFlowGraph} and {@link processDataflowFor}. Maps every {@link RType} in the normalized AST to a processor. */
 export const processors: DataflowProcessors<ParentInformation> = {
@@ -268,10 +269,16 @@ function dropEffectsOnNoEnvironment(graph: DataflowGraph, environment: REnvironm
 /** Whether the call goes to a function whose body flowR does not see: one nothing resolves, or one of a package other than base R */
 function callsUnseenBody(id: NodeId, graph: DataflowGraph): boolean {
 	const call = graph.getVertex(id);
-	if(!DfgVertex.isFunctionCall(call) || Dataflow.targetsOf(graph, id, EdgeType.Calls).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
+	const targets = Dataflow.targetsOf(graph, id, EdgeType.Calls);
+	if(!DfgVertex.isFunctionCall(call) || targets.some(t => !NodeId.isBuiltIn(t) && DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
 		return false;
 	}
 	if(call.origin === 'unnamed' || (Array.isArray(call.origin) && call.origin.every(o => o === 'function' || o === 'unnamed'))) {
+		return true;
+	}
+	/* what a variable holds may be of a package although its name is not */
+	const packages = targets.map(NodeId.toPkgFn).filter(isNotUndefined);
+	if(packages.some(([pkg]) => !isBaseRPackage(pkg))) {
 		return true;
 	}
 	/* resolving the name is the expensive part, so it comes last */
@@ -298,30 +305,18 @@ interface BoundArgument {
 }
 
 /**
- * The environments the value at `id` may be: the vertices creating them, followed through the parameters of the functions
- * of the program to the arguments of their calls, and these calls, which hand the environment on.
+ * The environments a value may be: the vertices creating them (`producers`), followed through the parameters of the functions
+ * of the program to the arguments of their calls, and these calls (`via`), which hand the environment on.
+ * Values leading to each other share both sets.
  */
-function environmentsAt(id: NodeId, graph: DataflowGraph, boundTo: (parameter: NodeId) => readonly BoundArgument[] | undefined, produces: (id: NodeId) => boolean): { producers: ReadonlySet<NodeId>, via: ReadonlySet<NodeId> } {
-	/* sets, as many paths lead to the same producers and calls (each call of a function binds its parameter again), and every pair of them makes an edge */
-	const producers = new Set<NodeId>();
-	const via = new Set<NodeId>();
-	/* many values lead to the same parameter, whose arguments are only worth one look */
-	const expanded = new Set<NodeId>();
-	closure([id], at => (produces(at) ? [at] : Dataflow.valueSources(at, graph) ?? []).flatMap(source => {
-		if(produces(source)) {
-			producers.add(source);
-		} else if(!expanded.has(source)) {
-			expanded.add(source);
-			return (boundTo(source) ?? []).map(({ argument, calls }) => {
-				for(const call of calls) {
-					via.add(call);
-				}
-				return argument;
-			});
-		}
-		return [];
-	}));
-	return { producers, via };
+function environmentsIn(graph: DataflowGraph, boundTo: (parameter: NodeId) => readonly BoundArgument[] | undefined, produces: (id: NodeId) => boolean): Record<'producers' | 'via', ReachSummaries<NodeId, ReadonlySet<NodeId>>> {
+	const sourcesOf = memoize((id: NodeId) => produces(id) ? [] : Dataflow.valueSources(id, graph) ?? []);
+	const boundIn = (id: NodeId) => sourcesOf(id).flatMap(source => produces(source) ? [] : boundTo(source) ?? []);
+	const next = (id: NodeId) => sourcesOf(id).filter(produces).concat(boundIn(id).map(b => b.argument));
+	return {
+		producers: new ReachSummaries(next, id => produces(id) ? new Set([id]) : undefined, Monoid.set()),
+		via:       new ReachSummaries(next, id => new Set(boundIn(id).flatMap(b => b.calls)), Monoid.set())
+	};
 }
 
 /**
@@ -360,31 +355,50 @@ function linkEnvironmentsHandedToUnseenBodies(graph: DataflowGraph, environment:
 	 * are applied once every call is looked at, as any change to the graph drops what was resolved over it
 	 */
 	const written = new Set<NodeId>();
-	const reads = new PendingEdges();
+	/* by the environment, the calls that may write into it with the argument handing it over, if that is the same whenever they are met */
+	const writersOf = new DefaultMap<NodeId, Map<NodeId, NodeId | undefined>>(() => new Map());
+	const mayWrite = (writers: Iterable<NodeId>, producers: ReadonlySet<NodeId>, ref: NodeId | undefined) => {
+		for(const producer of producers) {
+			const known = namesStackEnvironment(producer, graph) ? undefined : writersOf.get(producer);
+			for(const writer of writers) {
+				if(known === undefined) {
+					written.add(writer);
+				} else {
+					known.set(writer, !known.has(writer) || known.get(writer) === ref ? ref : undefined);
+				}
+			}
+		}
+	};
+	const environments = environmentsIn(graph, boundTo, produces);
+	/* the arguments that may hold the very same environments, handed on by the very same calls */
+	const alike = new DefaultMap<ReadonlySet<NodeId>, DefaultMap<ReadonlySet<NodeId>, Set<NodeId>>>(() => new DefaultMap(() => new Set()));
 	for(const [id, call] of graph.verticesOfType(VertexType.FunctionCall)) {
-		if(!callsUnseen(id)) {
+		for(const arg of callsUnseen(id) ? call.args : []) {
+			const ref = FunctionArgument.getReference(arg);
+			if(ref !== undefined) {
+				const producers = environments.producers.of(ref);
+				mayWrite([id], producers, ref);
+				alike.get(producers).get(environments.via.of(ref)).add(ref);
+			}
+		}
+	}
+	for(const [producers, handedOn] of alike.entries()) {
+		for(const [via, [ref, another]] of handedOn.entries()) {
+			mayWrite(via, producers, another === undefined ? ref : undefined);
+		}
+	}
+	const reads = new PendingEdges();
+	for(const [producer, writers] of writersOf.entries()) {
+		const readers = new Set(holdersOf(producer).flatMap(readersOf));
+		/* the argument itself is read before the call writes */
+		const seesWrite = (reader: NodeId, writer: NodeId) => reader !== writers.get(writer) && !ProgramOrder.runsBefore(reader, writer, graph);
+		if(readers.size * writers.size > limits.alternatives) {
+			ProgramOrder.linkInOrder(readers, writers.keys(), seesWrite, graph, reads);
 			continue;
 		}
-		for(const arg of call.args) {
-			const ref = FunctionArgument.getReference(arg);
-			if(ref === undefined) {
-				continue;
-			}
-			const { producers, via } = environmentsAt(ref, graph, boundTo, produces);
-			const writers = [id, ...via];
-			for(const producer of producers) {
-				if(namesStackEnvironment(producer, graph)) {
-					for(const writer of writers) {
-						written.add(writer);
-					}
-					continue;
-				}
-				/* the argument itself is read before the call writes */
-				for(const reader of holdersOf(producer).flatMap(readersOf).filter(r => r !== ref)) {
-					for(const writer of writers.filter(w => !ProgramOrder.runsBefore(reader, w, graph))) {
-						reads.add(reader, writer, EdgeType.Reads);
-					}
-				}
+		for(const reader of readers) {
+			for(const writer of writers.keys().filter(w => seesWrite(reader, w))) {
+				reads.add(reader, writer, EdgeType.Reads);
 			}
 		}
 	}
@@ -489,27 +503,19 @@ function callActiveBindings(graph: DataflowGraph): void {
 	}
 }
 
-/** How many nodes the value of a called variable is followed through at most, see {@link linkCallsOfHandedOnFunctions}. */
-const MaxHandedOnSteps = 512;
-
 /**
  * A variable may hold a function of the program although nothing tells which (`gs <- lapply(1:2, function(i) fs[[i]]); for(g in gs) g(2)`),
  * so a call of it that has no known target may run each function its value is made from, and anything if there is too much to follow.
  */
 function linkCallsOfHandedOnFunctions(graph: DataflowGraph, environment: REnvironmentInformation, idMap: AstIdMap): void {
-	const madeFrom = memoize((definition: NodeId) => {
-		const functions: Required<DataflowGraphVertexFunctionDefinition>[] = [];
-		let steps = 0;
-		closure([definition], at => {
-			const vertex = graph.getVertex(at);
-			if(DfgVertex.isFunctionDefinition(vertex)) {
-				functions.push(vertex);
-				return [];
-			}
-			return ++steps > MaxHandedOnSteps ? [] : Dataflow.targetsOf(graph, at, EdgeType.Reads | EdgeType.DefinedBy | EdgeType.Returns | EdgeType.Argument).filter(t => !NodeId.isBuiltIn(t));
-		});
-		return { functions, complete: steps <= MaxHandedOnSteps };
-	});
+	const isFunction = (id: NodeId) => DfgVertex.isFunctionDefinition(graph.getVertex(id));
+	/* the calls share all of the walks */
+	const functionsIn = new ReachSummaries<NodeId, ReadonlySet<NodeId>>(
+		id => isFunction(id) ? [] : Dataflow.targetsOf(graph, id, EdgeType.Reads | EdgeType.DefinedBy | EdgeType.Returns | EdgeType.Argument).filter(t => !NodeId.isBuiltIn(t)),
+		id => isFunction(id) ? new Set([id]) : undefined,
+		Monoid.set()
+	);
+	const found: [call: NodeId, functions: ReadonlySet<NodeId>][] = [];
 	for(const [id, call] of graph.verticesOfType(VertexType.FunctionCall)) {
 		if(call.onlyBuiltin || !RFunctionCall.isNamed(idMap.get(id)) || Dataflow.targetsOf(graph, id, EdgeType.Calls).length > 0) {
 			continue;
@@ -519,12 +525,11 @@ function linkCallsOfHandedOnFunctions(graph: DataflowGraph, environment: REnviro
 			if(!DfgVertex.isVariableDefinition(graph.getVertex(held)) || NodeId.recoverBareName(held, idMap) !== Identifier.getName(call.name) || RRole.functionOfParameter(held, idMap) !== undefined) {
 				continue;
 			}
-			const { functions, complete } = madeFrom(held);
-			linkCallToFunctions(graph, id, functions, idMap);
-			if(!complete) {
-				handleUnknownSideEffect(graph, environment, id);
-			}
+			found.push([id, functionsIn.of(held)]);
 		}
+	}
+	for(const [id, functions] of found) {
+		linkCallToFunctions(graph, id, Array.from(functions, f => graph.getVertex(f) as Required<DataflowGraphVertexFunctionDefinition>), idMap);
 	}
 }
 
@@ -787,9 +792,6 @@ interface FileWriteLevel {
 	readonly calls:      readonly { readonly call: NodeId, readonly context: CallContext }[]
 }
 
-/** how many levels of calls {@link fileWriteLevels} follows: there is one per way to a write, so their number grows exponentially with how deep the functions call each other */
-const MaxFileWriteLevels = 5_000;
-
 /** The levels of calls that run the file write `writer`: the calls of the function holding it, then the calls of the function holding such a call, and so on. */
 function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, calledBy: (call: NodeId) => readonly NodeId[], recursiveCallsOf: (fn: NodeId) => readonly NodeId[]): FileWriteLevel[] | undefined {
 	const first = RNode.findEnclosing(writer, idMap, RFunctionDefinition.is);
@@ -814,7 +816,7 @@ function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, 
 	for(let item = queue.shift(); item !== undefined; item = queue.shift()) {
 		const { at, definition, context } = item;
 		const calls = callsOf.get(definition) ?? [];
-		if(calls.length === 0 || context.has(definition) || levels.length + queue.length > MaxFileWriteLevels) {
+		if(calls.length === 0 || context.has(definition) || levels.length + queue.length > limits.steps) {
 			return undefined;
 		}
 		levels.push({ at, definition, calls: calls.map(call => {
@@ -977,6 +979,7 @@ function extractDataFlowGraph<OtherInfo>(
 	ctx:         FlowrAnalyzerContext
 ): DataflowInformation {
 	setMaxOverlayDepth(ctx.config.solver.maxOverlayDepth);
+	useLimitsOf(ctx.config);
 	// we freeze the files here to avoid endless modifications during processing
 	const files = completeAst.ast.files.slice();
 	/* the project kind depends on the files considered, so a repeated analysis must not start from what the last one found */
@@ -1039,8 +1042,6 @@ function linkCallsWithTheirEffects(df: DataflowInformation, initialState: readon
 	/* carried across the rounds, so a definition already folded in does not read as growth again */
 	const foldedIn = new Set<BrandedIdentifier>();
 	const rounds = ctx.config.solver.transitiveSideEffectRounds ?? DefaultTransitiveSideEffectRounds;
-	/* a round changes little of the graph, so what the one before found out about it mostly still holds */
-	df.graph.keepViews();
 	updateNestedFunctionCalls(df.graph, df.environment, ctx);
 	for(let round = 0; round < rounds; round++) {
 		ctx.progress?.(AnalysisPhase.Effects);
@@ -1054,7 +1055,6 @@ function linkCallsWithTheirEffects(df: DataflowInformation, initialState: readon
 		}
 		updateNestedFunctionCalls(df.graph, df.environment, ctx);
 	}
-	df.graph.releaseViews();
 	return escapedNames;
 }
 
@@ -1113,5 +1113,6 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 		ctx.progress?.(AnalysisPhase.Effects, { done, total: steps.length });
 		steps[done]();
 	}
+	df.graph.dropViews();
 	return df;
 }

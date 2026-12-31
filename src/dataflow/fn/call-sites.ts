@@ -16,19 +16,13 @@ import { DotsParameterName, matchArgumentsToParameters } from '../../util/arg-ma
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { FileRole } from '../../project/context/flowr-file';
 import { isNotUndefined } from '../../util/assert';
+import { limits } from '../limits';
 
 /** One call of a function the program defines: the call and the definition it runs. */
 export interface CallSite<Info = ParentInformation> {
 	readonly call:       RFunctionCall<Info & ParentInformation>
 	readonly definition: RFunctionDefinition<Info & ParentInformation>
 }
-
-/** At most this many argument lists a call stands for across the calls reaching it, more leave the arguments as they are written. */
-const MaxContexts = 16;
-/** At most this many calls deep the arguments are followed, so a recursive function stops. */
-const MaxDepth = 8;
-/** How many nodes {@link CallSites.readsParameter} looks at before it gives up. */
-const MaxReads = 1024;
 
 type Args<Info> = readonly PotentiallyEmptyRArgument<Info & ParentInformation>[];
 
@@ -95,7 +89,7 @@ export const CallSites = {
 			const id = at.info.id;
 			if(seen.has(id) || answers.get(id) === false) {
 				continue;
-			} else if(seen.size >= MaxReads || answers.get(id)) {
+			} else if(seen.size >= limits.steps || answers.get(id)) {
 				return answer(true);
 			}
 			seen.add(id);
@@ -193,7 +187,7 @@ export const CallSites = {
 			const arg = list[at] as Exclude<Arg, typeof EmptyArgument>;
 			const [definition, index] = parameterAt<Info>(arg.value?.info.id ?? -1, graph) as [RFunctionDefinition<Info & ParentInformation>, number];
 			const own = sites.filter(s => s.definition === definition);
-			const callers = own.length > 0 ? own : depth >= MaxDepth ? undefined : CallSites.callersOf(definition, graph, ctx)?.map(call => ({ call, definition }) as CallSite<Info>);
+			const callers = own.length > 0 ? own : depth >= limits.depth ? undefined : CallSites.callersOf(definition, graph, ctx)?.map(call => ({ call, definition }) as CallSite<Info>);
 			if(callers === undefined) {
 				work.push([list, depth, new Set([...kept, arg])]);
 				continue;
@@ -207,7 +201,7 @@ export const CallSites = {
 					work.push([next, depth + 1, new Set([...kept, arg, ...again])]);
 				}
 			}
-			if(done.length + work.length > MaxContexts) {
+			if(done.length + work.length > limits.alternatives) {
 				return [[...args]];
 			}
 		}

@@ -2,6 +2,7 @@ import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-i
 import { DefaultMap } from '../../util/collections/defaultmap';
 import { DfEdge, EdgeType } from './edge';
 import type { DataflowGraph } from './graph';
+import { limits } from '../limits';
 
 /**
  * Something worked out from a graph which keeps up with it: while a graph {@link DataflowGraph#keepViews|keeps its views}, it tells each of
@@ -11,8 +12,8 @@ import type { DataflowGraph } from './graph';
 export interface GraphView {
 	/** The vertex `id` is new to the graph. */
 	entered?(id: NodeId): void
-	/** The vertex `id`, or an edge leaving it stating any of `types`, is about to change. */
-	changed?(id: NodeId, types: EdgeType | number): void
+	/** The vertex `id`, or an edge leaving it stating any of `types`, is about to change; if all that changes is a new edge, `added` is what it leads to. */
+	changed?(id: NodeId, types: EdgeType | number, added?: NodeId): void
 	/** An edge now states `types`, which it did not before. */
 	gained?(from: NodeId, to: NodeId, types: EdgeType | number): void
 	/** An edge no longer states `types`. */
@@ -90,6 +91,11 @@ export class DerivedAnswers implements GraphView {
 	}
 }
 
+/** A write that reads all calls leading to a function, for the other writes to read in place of these calls. */
+export interface StandIn {
+	readonly write: NodeId
+}
+
 /** Hands out the calls of a function, to each who asks only those that are new to them. */
 export class NewCallers implements GraphView {
 	private readonly graph: DataflowGraph;
@@ -97,6 +103,7 @@ export class NewCallers implements GraphView {
 	private readonly callers = new Map<NodeId, NodeId[]>();
 	/** by the function, how many of its callers whoever asked knows */
 	private readonly told =    new DefaultMap<NodeId, Map<unknown, number>>(() => new Map());
+	private readonly standIns = new Map<NodeId, StandIn>();
 
 	constructor(graph: DataflowGraph) {
 		this.graph = graph;
@@ -109,6 +116,14 @@ export class NewCallers implements GraphView {
 		const known = told.get(asking) ?? 0;
 		told.set(asking, callers.length);
 		return known === 0 ? callers.slice() : callers.slice(known);
+	}
+
+	/** What stands in for the calls of `fn`, which is `write` itself from the first time that all pairs of a call and a write asking for it are more than `limits.steps`. */
+	public standInFor(fn: NodeId, write: NodeId): StandIn | undefined {
+		if(!this.standIns.has(fn) && this.told.get(fn).size * this.callersOf(fn).length > limits.steps) {
+			this.standIns.set(fn, { write });
+		}
+		return this.standIns.get(fn);
 	}
 
 	public gained(from: NodeId, to: NodeId, types: EdgeType | number): void {
@@ -127,13 +142,14 @@ export class NewCallers implements GraphView {
 	public cleared(): void {
 		this.callers.clear();
 		this.told.clear();
+		this.standIns.clear();
 	}
 
 	private callersOf(fn: NodeId): NodeId[] {
 		let callers = this.callers.get(fn);
 		if(callers === undefined) {
 			callers = [];
-			for(const [call, edge] of this.graph.edgesTo(fn)) {
+			for(const [call, edge] of this.graph.edgesToWith(fn, EdgeType.Calls)) {
 				if(DfEdge.includesType(edge, EdgeType.Calls)) {
 					callers.push(call);
 				}

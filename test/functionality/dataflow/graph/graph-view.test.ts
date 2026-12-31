@@ -3,6 +3,7 @@ import { type AnswersByVertex, DerivedAnswers, EdgeChanges, NewCallers } from '.
 import { HolderPicks } from '../../../../src/dataflow/graph/value-holders';
 import { EdgeType } from '../../../../src/dataflow/graph/edge';
 import { emptyGraph } from '../../../../src/dataflow/graph/dataflowgraph-builder';
+import { limits } from '../../../../src/dataflow/limits';
 import type { NodeId } from '../../../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
 
 class AllHolders extends HolderPicks<NodeId> {
@@ -12,15 +13,12 @@ class AllHolders extends HolderPicks<NodeId> {
 }
 
 describe('Graph views', () => {
-	test('a view is shared for as long as the graph keeps its views', () => {
+	test('a view is shared until the graph drops its views', () => {
 		const graph = emptyGraph();
-		assert.notStrictEqual(graph.view(EdgeChanges), graph.view(EdgeChanges));
-		graph.withoutSharedTargetWalks(() => {
-			const shared = graph.view(EdgeChanges);
-			graph.withoutSharedTargetWalks(() => assert.strictEqual(graph.view(EdgeChanges), shared));
-			assert.strictEqual(graph.view(EdgeChanges), shared);
-		});
-		assert.isFalse(graph.keepsViews());
+		const shared = graph.view(EdgeChanges);
+		assert.strictEqual(graph.view(EdgeChanges), shared);
+		graph.dropViews();
+		assert.notStrictEqual(graph.view(EdgeChanges), shared);
 	});
 
 	test('an answer holds until a vertex it was derived from takes its value from elsewhere', () => {
@@ -62,6 +60,26 @@ describe('Graph views', () => {
 		});
 	});
 
+	test('values with more holders than one question may look at share what they find', () => {
+		const graph = emptyGraph().defineVariable('other', 'y').use('reader', 'y').reads('reader', 'other');
+		const [a, b] = ['a', 'b'].map(name => Array.from({ length: limits.steps + 2 }, (_, i) => `${name}${i}`));
+		for(const chain of [a, b]) {
+			graph.defineVariable(chain[0], 'x');
+			for(const [i, id] of chain.slice(1).entries()) {
+				graph.use(id, 'x').reads(id, chain[i]);
+			}
+		}
+		graph.withoutSharedTargetWalks(() => {
+			const holders = graph.view(AllHolders);
+			assert.sameMembers([...holders.of(a[0])], a, 'it misses none');
+			assert.includeMembers([...holders.of(b[0])], b);
+			assert.strictEqual(holders.of(b[0]), holders.of(a[0]));
+			assert.sameMembers([...holders.of('other')], ['other', 'reader'], 'a small one stays apart');
+			graph.addEdge('reader', b[b.length - 1], EdgeType.Reads);
+			assert.includeMembers([...holders.of(b[0])], ['reader'], 'what is linked later counts as well');
+		});
+	});
+
 	test('what a merge brings in counts as well', () => {
 		const graph = emptyGraph().defineVariable(0, 'x').use(1, 'x').reads(1, 0);
 		const more = emptyGraph().defineVariable(2, 'y').use(3, 'y').reads(3, 2);
@@ -92,6 +110,15 @@ describe('Graph views', () => {
 			graph.removeEdgeType(0, 9, EdgeType.Calls);
 			graph.addEdge(2, 9, EdgeType.Calls);
 			assert.sameMembers([...callers.of(9, 5)], [1, 2], 'it starts over once a call is gone');
+			for(let write = 10; write < limits.steps / 2; write++) {
+				callers.of(9, write);
+			}
+			assert.isUndefined(callers.standInFor(9, 5));
+			for(let write = 0; write <= limits.steps; write++) {
+				callers.of(9, -write);
+			}
+			assert.strictEqual(callers.standInFor(9, 5)?.write, 5, 'with too many pairs, the next to ask stands in');
+			assert.strictEqual(callers.standInFor(9, 6)?.write, 5);
 		});
 	});
 });

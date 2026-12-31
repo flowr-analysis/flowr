@@ -73,11 +73,8 @@ export function packageInfo(ctx: ReadOnlyFlowrAnalyzerContext): PackageInfo {
 
 /** The name a function definition is bound to by a plain assignment (`f <- function() ...`). */
 export function boundName(def: RNode<ParentInformation>, idMap: AstIdMap): BrandedIdentifier | undefined {
-	const parent = RNode.directParent(def, idMap);
-	if(!RBinaryOp.is(parent) || parent.rhs !== def || !['<-', '=', '<<-'].includes(parent.operator)) {
-		return undefined;
-	}
-	return symbolOrStringName(parent.lhs);
+	const assigned = RBinaryOp.assignment(RNode.directParent(def, idMap));
+	return assigned?.value === def ? symbolOrStringName(assigned.target) : undefined;
 }
 
 /** Every node of the normalized project, each once (unlike the values of the id map). */

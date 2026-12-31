@@ -347,6 +347,8 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['a field of a list', 'x <- function() {\n  fs <- list(a = return)\n  fs[["a"]](2)\n  4\n}\nprint(x())'],
 			['another field of a list', 'l <- list(f = return, g = identity)\nx <- function() {\n  l$g(3)\n  4\n}\nprint(x())'],
 			['a field written to a list', 'l <- list()\nl$f <- return\nx <- function() {\n  l$f(3)\n  4\n}\nprint(x())'],
+			...['x$a', 'get("a", envir = x)', 'get0("a", x)', 'mget("a", envir = x)', 'with(x, a)', 'eval(quote(a), x)'].map(read =>
+				[`${read} of an environment a function hands back`, `mk <- function(v) {\n  e <- new.env()\n  e$a <- v\n  e\n}\nid <- function(z) z\nx <- id(mk(1))\nset <- function(e, v) e$a <- v\nset(x, 10)\nprint(${read})`] as const),
 			['a field written to an environment', 'e <- new.env()\ne$f <- return\nx <- function() {\n  e$f(3)\n  4\n}\nprint(x())'],
 			['an element of a parameter', 'x <- function(fs) {\n  g <- fs[[2]]\n  g(3)\n  4\n}\nprint(x(list(identity, return)))']
 		],
@@ -380,6 +382,22 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['a raising helper in a handler', 'f <- function(...) stop(...)\nx <- function() {\n  tryCatch(stop("b"), error = function(e) f("a"))\n  4\n}\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['a helper raising at the end of its recursion', 'f <- function(n) if(n == 0) stop("a") else f(n - 1)\nx <- function() {\n  f(2)\n  4\n}\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['a helper raising if it does not return', 'f <- function(a) {\n  if(a) return(1)\n  stop("a")\n}\nx <- function() {\n  f(FALSE)\n  4\n}\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)']
+		],
+		'Expressions, frames, and defaults of rlang': [
+			['a quosure of an argument', 'library(rlang)\nf <- function(x) {\n  q <- enquo(x)\n  eval_tidy(q)\n}\na <- 4\nprint(f(a + 1))'],
+			['a quosure', 'library(rlang)\na <- 4\nq <- quo(a + 1)\na <- 5\nprint(eval_tidy(q))'],
+			['one of several expressions', 'library(rlang)\na <- 4\nq <- exprs(k = a * 2)\nprint(eval_tidy(q$k))'],
+			['a formula', 'library(rlang)\nk <- 2\nfm <- new_formula(NULL, quote(k + 1))\nprint(eval_tidy(f_rhs(fm)))'],
+			['a field written to the caller', 'library(rlang)\nf <- function() {\n  e <- caller_env()\n  e$u <- 7\n}\nu <- 1\nf()\nprint(u)'],
+			['names bound in the caller', 'library(rlang)\nf <- function() {\n  env_bind(caller_env(), u = 8)\n  1\n}\nu <- 1\nf()\nprint(u)'],
+			['names bound in an environment', 'library(rlang)\nf <- function(e) env_bind(e, u = 8)\nx <- new.env()\nx$u <- 1\nf(x)\nprint(x$u)'],
+			['spliced names bound in an environment', 'library(rlang)\ne <- new.env()\ne$u <- 1\nl <- list(u = 8)\nenv_bind(e, !!!l)\nprint(e$u)'],
+			['a name poked into the caller', 'library(rlang)\nf <- function() {\n  env_poke(caller_env(), "u", 8)\n  1\n}\nu <- 1\nf()\nprint(u)'],
+			['a name poked with named arguments', 'library(rlang)\nn <- "u"\nu <- 1\nenv_poke(value = 8, nm = n, env = current_env())\nprint(u)'],
+			['the caller as default', 'library(rlang)\nf <- function(env = caller_env()) get(\'w\', envir = env)\ng <- function() {\n  w <- 3\n  f()\n}\nprint(g())'],
+			['dynamic dots', 'library(rlang)\nk <- 2\nmk <- function(...) {\n  m <- list2(...)\n  e <- new.env()\n  list2env(m, envir = e)\n  e\n}\nz <- mk(f = function(v) v * k)\nk <- 4\nprint(z$f(3))'],
+			['a default writing a variable', 'n <- 0\nz <- NULL %||% {\n  n <- 4\n  7\n}\nprint(n)'],
+			['a default drawing a number', 'set.seed(3)\nx <- NULL %||% runif(1)\nprint(x)']
 		],
 		'Names removed between calls': [
 			['two calls', 'abort <- function(m) 1\nx <- function() {\n  abort("a")\n  4\n}\na <- x()\nrm(abort)\nlibrary(rlang)\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],

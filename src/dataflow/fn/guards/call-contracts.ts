@@ -30,6 +30,7 @@ import { isBaseRPackage } from '../../../util/r-base-packages';
 import { RS3Generics } from '../../../data/r-s3-generics.generated';
 import { uniqueArray } from '../../../util/collections/arrays';
 import { Record } from '../../../util/record';
+import { limits } from '../../limits';
 
 /** What a function asks of its calls: the conditions of its guards over its formals, and the formals a call has to give. */
 export interface FunctionContract {
@@ -64,12 +65,9 @@ export interface ContractScope {
 	readonly guardsOf:        (definition: NodeId) => FunctionGuards | undefined
 	readonly definitions:     Map<NodeId, FunctionContract | undefined>
 	readonly functions:       Map<string, FunctionContract | undefined>
+	/** what {@link CallSites.readsParameter} answered so far */
+	readonly parameterReads:  Map<NodeId, boolean>
 }
-
-/** How many combinations of the values the arguments may hold a condition is evaluated for. */
-const MaxCombinations = 64;
-
-const LoadingCalls: ReadonlySet<BrandedIdentifier> = new Set(['loadNamespace', 'requireNamespace', 'attachNamespace', 'registerS3method', 'source', 'sys.source', 'attach']);
 
 /** Whether something besides the program may register S3 methods: a package it loads, attaches, or reaches into. */
 function loadsPackages(this: void, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
@@ -81,7 +79,7 @@ function loadsPackages(this: void, graph: DataflowGraph, ctx: ReadOnlyFlowrAnaly
 			continue;
 		}
 		const namespace = Identifier.getNamespace(vertex.name);
-		if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Library) || (namespace !== undefined && !isBaseRPackage(namespace)) || LoadingCalls.has(Identifier.getName(vertex.name))) {
+		if(DfgVertex.hasAnyOrigin(vertex, [BuiltInProcName.Library, BuiltInProcName.Source, BuiltInProcName.Attach]) || (namespace !== undefined && !isBaseRPackage(namespace)) || Identifier.getName(vertex.name) === 'registerS3method') {
 			return true;
 		}
 	}
@@ -98,7 +96,8 @@ function of(this: void, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext,
 		rewritesFormals: graph.verticesOfType(VertexType.FunctionCall).some(([, v]) => RewritesFunction.has(Identifier.getName(v.name))),
 		guardsOf:        guardsOnDemand(graph, { ctx }),
 		definitions:     new Map(),
-		functions:       new Map()
+		functions:       new Map(),
+		parameterReads:  new Map()
 	};
 }
 
@@ -251,7 +250,7 @@ function literalsOf(this: void, value: Value): GuardTerm[] | undefined {
 
 /** The literals the argument may hold, `undefined` if not all of them are known. */
 function argumentLiterals(this: void, node: RNodeWithParent, vertex: DataflowGraphVertexFunctionCall, scope: ContractScope): GuardTerm[] | undefined {
-	if(CallSites.readsParameter(node, scope.graph, scope.idMap)) {
+	if(CallSites.readsParameter(node, scope.graph, scope.idMap, scope.parameterReads)) {
 		return undefined;
 	}
 	const values = valueSetGuard(Resolve.toValue(node, { graph: scope.graph, environment: vertex.environment, ctx: scope.ctx }));
@@ -267,7 +266,7 @@ function combinations(this: void, choices: ReadonlyMap<BrandedIdentifier, readon
 	let result = [new Map<BrandedIdentifier, GuardTerm>()];
 	for(const [name, literals] of choices) {
 		result = result.flatMap(binding => literals.map(l => new Map(binding).set(name, l)));
-		if(result.length > MaxCombinations) {
+		if(result.length > limits.alternatives) {
 			return undefined;
 		}
 	}

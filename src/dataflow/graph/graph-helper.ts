@@ -10,6 +10,7 @@ import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SlicingCriterion } from '../../slicing/criterion/parse';
 import { DfEdge, EdgeType } from './edge';
 import { DefaultMap } from '../../util/collections/defaultmap';
+import { closure } from '../../util/fixpoint';
 import { type DataflowGraphVertexFunctionDefinition, type DataflowGraphVertexInfo, DfgVertex } from './vertex';
 
 /** what {@link GraphHelper.reachable} follows and where it stops */
@@ -22,6 +23,12 @@ export interface ReachOptions {
 	readonly cds?:      boolean;
 	/** an endpoint: it is part of the result, what it leads to is not */
 	readonly stopAt?:   (id: NodeId) => boolean;
+}
+
+/** The `ids` at an end of edges carrying `types`, with those a call and what it changes meet in replaced by what is `beyond` them, see {@link NodeId.sharedEffects}. */
+export function throughSharedEffects(ids: NodeId[], types: EdgeType, beyond: (shared: NodeId) => Iterable<NodeId>): NodeId[] {
+	return (types & EdgeType.SideEffectOnCall) === 0 || !ids.some(NodeId.isSharedEffects) ? ids
+		: closure(ids, id => NodeId.isSharedEffects(id) ? beyond(id) : []).values().filter(id => !NodeId.isSharedEffects(id)).toArray();
 }
 
 /**
@@ -102,13 +109,12 @@ export const GraphHelper = {
 	/** The ids at the far end of the outgoing edges of `node` that carry any of `types` (empty if there are none). */
 	targetsOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
 		const found: NodeId[] = [];
-		/* a write escaping into thousands of calls has an edge to each, which only a caller asking for side effects wants to step through */
-		for(const [target, edge] of (types & EdgeType.SideEffectOnCall) === 0 ? graph.edgesBeyondSideEffects(node) : graph.edgesFrom(node)) {
+		for(const [target, edge] of graph.edgesWith(node, types)) {
 			if(DfEdge.includesType(edge, types)) {
 				found.push(target);
 			}
 		}
-		return found;
+		return throughSharedEffects(found, types, shared => graph.edgesFrom(shared).keys());
 	},
 	/** The ids of the function definitions a call is linked to by a {@link EdgeType.Calls} edge (empty if none, e.g. for built-ins). */
 	calleeIdsOf(this: void, graph: DataflowGraph, call: NodeId): NodeId[] {
@@ -136,7 +142,7 @@ export const GraphHelper = {
 				continue;
 			}
 			const followed = typeof follow === 'function' ? follow(vertex) : follow;
-			for(const [to, types] of followed === undefined || (followed & EdgeType.SideEffectOnCall) !== 0 ? graph.edgesFrom(current) : graph.edgesBeyondSideEffects(current)) {
+			for(const [to, types] of followed === undefined ? graph.edgesFrom(current) : graph.edgesWith(current, followed)) {
 				if(followed === undefined || DfEdge.includesType(types, followed)) {
 					pending.push(to);
 				}

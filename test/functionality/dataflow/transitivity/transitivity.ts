@@ -148,8 +148,8 @@ export function resolvesLikeR(parser: KnownParser, name: string, code: string, c
 	});
 }
 
-/** the call at `criterion` reaches the definitions `reaches`, directly or through the call graph (R checks the program prints `ok`) */
-export function callsLikeR(parser: KnownParser, name: string, code: string, criterion: SlicingCriterion, reaches: readonly SlicingCriterion[], verdict: Verdict = {}): void {
+/** the call at `criterion` reaches the definitions `reaches`, directly or through the call graph but none of `misses` (R checks the program prints `ok`) */
+export function callsLikeR(parser: KnownParser, name: string, code: string, criterion: SlicingCriterion, reaches: readonly SlicingCriterion[], verdict: Verdict = {}, misses: readonly SlicingCriterion[] = []): void {
 	caseTest(verdict)(name, async({ skip }) => {
 		const analyzer = await analyzerFor(parser, code);
 		const { idMap } = await analyzer.normalize();
@@ -169,6 +169,9 @@ export function callsLikeR(parser: KnownParser, name: string, code: string, crit
 		assert.strictEqual((await printedByProgram(code, skip)).split('\n').at(-1), 'ok');
 		for(const r of reaches) {
 			assert.isTrue(targets.has(SlicingCriterion.parse(r, idMap)), `${criterion} should call ${r}, has ${JSON.stringify([...targets])}`);
+		}
+		for(const m of misses) {
+			assert.isFalse(targets.has(SlicingCriterion.parse(m, idMap)), `${criterion} should not call ${m}`);
 		}
 	});
 }

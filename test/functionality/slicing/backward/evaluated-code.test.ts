@@ -18,6 +18,7 @@ describe('Slicing code that is evaluated indirectly', withTreeSitter(parser => {
 		});
 	}
 
+	testSlice('A call in evaluated code named like a variable', 'f <- function() plot(1)\nplot <- 3\neval(quote(f()))\nprint(plot)', '4@plot', 'plot <- 3\nplot');
 	testSlice('a definition made by a caller reaches the evaluated read',
 		'g <- function() eval(quote(v))\nh <- function() { v <- 1; g() }\nh()', '1@v', 'g <- function() eval(quote(v))\nh <- function() v <- 1');
 

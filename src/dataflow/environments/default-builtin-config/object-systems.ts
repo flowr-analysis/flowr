@@ -35,7 +35,7 @@ export const ClassesDefinitions = [
 	fn(methods('setRefClass'), BuiltInProcName.ClassGenerator,
 		{ props: CallProp.Invisible, tags: [SemanticCallTag.Declares], classDecl: { system: ClassSystem.RefClass, nameArg: { idx: 0, name: 'Class' }, containsArg: { idx: 2, name: 'contains' }, instanceBindings: ['.self'], memberArgs: [{ idx: 1, name: 'fields', typed: true }, { idx: 3, name: 'methods', methods: true }] }, sig: sig({ Class: ArgProp.NoDefault, fields: 0, contains: 0, methods: 0, where: 0, inheritPackage: 0, '...': 0 }) }),
 	fn(pkg(PkgName.S7, 'new_generic'), BuiltInProcName.S7NewGeneric, { args: { name: 'name', dispatchArg: 'dispatch_args', fun: 'fun' } }, Primitive),
-	fn(methods('setGeneric'), BuiltInProcName.S7NewGeneric,
+	fn(methods('setGeneric', 'setGroupGeneric'), BuiltInProcName.S7NewGeneric,
 		{ tags: [SemanticCallTag.Declares], args: { name: 'name', dispatchArg: undefined, fun: 'def' }, binds: true, sig: sig({ name: ArgProp.NoDefault, def: 0, group: 0, valueClass: 0, where: 0, package: 0, signature: 0, useAsDefault: 0, genericFunction: 0, simpleInheritanceOnly: 0 }) },
 		Primitive),
 	fn(pkg(PkgName.S7, 'S7_dispatch'), BuiltInProcName.S7Dispatch, { libFn: true }, Primitive),

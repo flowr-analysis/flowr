@@ -23,6 +23,7 @@ import { Ternary } from '../../util/logic';
 import { memoize } from '../../util/collections/defaultmap';
 import { Dataflow } from '../graph/df-helper';
 import { ReachSummaries } from '../../util/fixpoint';
+import { limits } from '../limits';
 
 /** What flowR infers about a set of definitions, see {@link inferFunctions}. */
 export interface InferredFunctions {
@@ -158,15 +159,12 @@ export function exitsInvisibly(definition: DataflowGraphVertexFunctionDefinition
 	return unconditional.length > 0 && unconditional.every(node => yieldsInvisibly(node, state));
 }
 
-/** How far the result is followed through the blocks and `return`s wrapping it. */
-const MaxDepth = 6;
-
 function yieldsInvisibly(node: NodeId, state: LookupState, depth = 0): boolean {
 	const vertex = state.graph.getVertex(node);
 	if(DfgVertex.isFunctionCall(vertex) && ((state.info(vertex.name)?.props ?? 0) & CallProp.Invisible) !== 0) {
 		return true;
 	}
-	if(depth >= MaxDepth) {
+	if(depth >= limits.depth) {
 		return false;
 	}
 	/* a block hands back its last expression and `return(x)` what it was given, so what they yield decides */

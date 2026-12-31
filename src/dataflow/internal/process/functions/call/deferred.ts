@@ -1,4 +1,4 @@
-import { getOrSet } from '../../../../../util/collections/defaultmap';
+import { DefaultMap, getOrSet, memoize } from '../../../../../util/collections/defaultmap';
 import { uniqueArray } from '../../../../../util/collections/arrays';
 import { RNode } from '../../../../../r-bridge/lang-4.x/ast/model/model';
 import { RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -6,7 +6,7 @@ import type { AstIdMap, ParentInformation } from '../../../../../r-bridge/lang-4
 import { NodeId } from '../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type BrandedIdentifier, type NodesByName, Identifier } from '../../../../environments/identifier';
 import { DfEdge, EdgeType } from '../../../../graph/edge';
-import type { DataflowGraph } from '../../../../graph/graph';
+import { type DataflowGraph, PendingEdges } from '../../../../graph/graph';
 import { type DataflowGraphVertexFunctionDefinition, DfgVertex, VertexType } from '../../../../graph/vertex';
 import type { ControlFlowGraph } from '../../../../../control-flow/control-flow-graph';
 import { firstOnSomePath, reachableFrom, reachableTo, someAlwaysBefore } from '../../../../../control-flow/happens-before';
@@ -20,6 +20,9 @@ import { RFunctionDefinition } from '../../../../../r-bridge/lang-4.x/ast/model/
 import { BuiltInProcName } from '../../../../environments/built-in-proc-name';
 import { MatchArgs } from '../../../../graph/match-args';
 import { Dataflow } from '../../../../graph/df-helper';
+import { ReachSummaries } from '../../../../../util/fixpoint';
+import { BitSet } from '../../../../../util/bits';
+import { Monoid } from '../../../../../util/monoid';
 import { RoleInParent } from '../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 
 /** The reads that may force the expression, and the control flow deciding what they can see. */
@@ -35,6 +38,8 @@ export interface ForceSites {
 		linked?: Set<NodeId>
 		/** the functions run by what these sites force whose free reads are linked already */
 		run?:    WeakMap<NodesByName, Set<NodeId>>
+		/** the writes linked to the sites already, as many expressions call the functions making them */
+		writes?: Set<NodeId>
 	}
 }
 
@@ -48,6 +53,7 @@ export interface NameIndex {
 	readonly held?:       Map<NodeId, readonly Required<DataflowGraphVertexFunctionDefinition>[]>
 	/** what the calls the deferred expressions lead to may run */
 	readonly called:      (id: NodeId) => readonly Required<DataflowGraphVertexFunctionDefinition>[]
+	readonly bodyOf:      (fn: NodeId) => FunctionBody
 }
 
 /** The vertices of `type` by their unquoted name. */
@@ -105,7 +111,8 @@ function namesWithin<Info>(expr: NodeId, graph: DataflowGraph, idMap: AstIdMap<I
 			if(DfgVertex.isFunctionCall(vertex)) {
 				names.push([id, name, false]);
 				for(const def of Dataflow.sourcesOf(graph, id, EdgeType.SideEffectOnCall)) {
-					const written = NodeId.recoverBareName(def, idMap);
+					/* a call changing something else (`plot(x)` the device) binds no name */
+					const written = DfgVertex.isVariableDefinition(graph.getVertex(def)) ? NodeId.recoverBareName(def, idMap) : undefined;
 					if(written !== undefined) {
 						names.push([def, written, true]);
 					}
@@ -126,29 +133,27 @@ function calledBy(graph: DataflowGraph, id: NodeId): readonly Required<DataflowG
 	return [...getAllLinkedFunctionDefinitions(new Set(callees.length > 0 ? callees : Dataflow.nameReadsOf(id, graph)), graph)[0]];
 }
 
-/** The variables the functions, and whatever they call, read from outside, each with the function reading it: a deferred call reads them when it is forced. Leaves out the functions in `done`, and adds those it met. */
-function freeReadsOf(graph: DataflowGraph, functions: Iterable<Required<DataflowGraphVertexFunctionDefinition>>, called: NameIndex['called'], done = new Set<NodeId>()): (readonly [NodeId, NodeId])[] {
-	const reads: (readonly [NodeId, NodeId])[] = [];
-	const todo = new Set(functions);
-	for(const fn of todo) {
-		if(done.has(fn.id)) {
-			continue;
-		}
-		done.add(fn.id);
-		/* asked for every use of every function run, some of which read hundreds of bindings, so stop at the first */
-		const readsLocal = (use: NodeId) => graph.edgesFrom(use).entries().some(([target, edge]) => DfEdge.includesType(edge, EdgeType.Reads) && fn.subflow.graph.has(target));
-		for(const node of fn.subflow.graph) {
-			const vertex = graph.getVertex(node);
-			if(DfgVertex.isFunctionCall(vertex)) {
-				for(const f of called(node)) {
-					todo.add(f);
-				}
-			} else if(DfgVertex.isUse(vertex) && !readsLocal(node)) {
-				reads.push([node, fn.id]);
-			}
-		}
-	}
-	return reads;
+/** The calls and uses in the body of a function, which stay the same however they are linked. */
+interface FunctionBody {
+	readonly calls: readonly NodeId[]
+	/** by the name they read */
+	readonly uses:  ReadonlyMap<BrandedIdentifier, readonly NodeId[]>
+}
+
+function bodyOf(graph: DataflowGraph, fn: NodeId): FunctionBody {
+	const vertex = graph.getVertex(fn);
+	const within = DfgVertex.isFunctionDefinition(vertex) ? [...vertex.subflow.graph] : [];
+	return {
+		calls: within.filter(id => DfgVertex.isFunctionCall(graph.getVertex(id))),
+		uses:  Map.groupBy(within.filter(id => DfgVertex.isUse(graph.getVertex(id))), id => Identifier.getName(Identifier.make(NodeId.recoverBareName(id, graph.idMap) ?? '')))
+	};
+}
+
+/** Whether the use in the body of `fn` reads what is bound outside of it. */
+function readsFromOutside(graph: DataflowGraph, use: NodeId, fn: NodeId): boolean {
+	const body = (graph.getVertex(fn) as DataflowGraphVertexFunctionDefinition).subflow.graph;
+	/* asked for many uses, some of which read hundreds of bindings, so stop at the first */
+	return !graph.edgesFrom(use).entries().some(([target, edge]) => DfEdge.includesType(edge, EdgeType.Reads) && body.has(target));
 }
 
 /** The calls running the closures `id` is in within `owner`, which is where `owner` gets to `id`. */
@@ -176,6 +181,7 @@ export const Deferred = {
 			uses:        verticesByName(graph, VertexType.Use, idMap),
 			held:        new Map(),
 			called,
+			bodyOf:      memoize(fn => bodyOf(graph, fn))
 		};
 	},
 
@@ -202,40 +208,69 @@ export const Deferred = {
 		return reads.filter(r => first.has(r)).concat(calls);
 	},
 
-	/** A force caches the value, so a later read of it needs an earlier one if a write of what any of the `forced` expressions reads may lie between. */
-	keepEarlierForces<Info>(this: void, graph: DataflowGraph, forced: ReadonlySet<NodeId>, { cfg, sites, reach = {} }: ForceSites, called: NameIndex['called'], idMap: AstIdMap<Info & ParentInformation>): void {
-		const read = new Set<NodeId>();
-		const callees = new Set<Required<DataflowGraphVertexFunctionDefinition>>();
-		for(const expr of forced) {
+	/**
+	 * The variable definitions an expression, and whatever it calls, reads from outside, as sets that functions calling each other share.
+	 * Worked out once per expression and function, as long as the graph gains no reads of variables.
+	 */
+	definitionsReadBy<Info>(this: void, graph: DataflowGraph, { called, bodyOf }: NameIndex, idMap: AstIdMap<Info & ParentInformation>): (expr: NodeId) => ReadonlySet<ReadonlySet<NodeId>> {
+		const definitionsOf = (reads: Iterable<NodeId>) => Iterator.from(reads).flatMap(read => Dataflow.targetsOf(graph, read, EdgeType.Reads)).filter(d => DfgVertex.isVariableDefinition(graph.getVertex(d)));
+		const summaries = new ReachSummaries<NodeId, ReadonlySet<NodeId>>(
+			fn => new Set(bodyOf(fn).calls.flatMap(called).map(f => f.id)),
+			fn => new Set(definitionsOf(bodyOf(fn).uses.values().flatMap(uses => uses).filter(use => readsFromOutside(graph, use, fn)))),
+			Monoid.set()
+		);
+		return memoize(expr => {
 			const within = namesWithin(expr, graph, idMap);
 			const own = new Set(within.map(([id]) => id));
-			for(const [id, , writes] of within) {
-				for(const fn of called(id)) {
-					callees.add(fn);
-				}
-				for(const d of (writes ? [] : Dataflow.targetsOf(graph, id, EdgeType.Reads)).filter(d => !own.has(d))) {
-					read.add(d);
-				}
-			}
+			return new Set([
+				new Set(definitionsOf(within.filter(([, , writes]) => !writes).map(([id]) => id)).filter(d => !own.has(d))),
+				...within.flatMap(([id]) => called(id)).map(fn => summaries.of(fn.id))
+			]);
+		});
+	},
+
+	/** A force caches the value, so a later read of it needs an earlier one if a write of what any of the `forced` expressions reads may lie between. */
+	keepEarlierForces<Info>(this: void, graph: DataflowGraph, forced: ReadonlySet<NodeId>, { cfg, sites, reach = {} }: ForceSites, readBy: (expr: NodeId) => ReadonlySet<ReadonlySet<NodeId>>, idMap: AstIdMap<Info & ParentInformation>): void {
+		if(sites.length < 2) {
+			return;
 		}
-		for(const [id] of freeReadsOf(graph, callees, called)) {
-			for(const d of Dataflow.targetsOf(graph, id, EdgeType.Reads)) {
+		const read = new Set<NodeId>();
+		for(const definitions of new Set(forced.values().flatMap(readBy))) {
+			for(const d of definitions) {
 				read.add(d);
 			}
 		}
 		/* a write within a callee happens at its call, and one no force precedes or none follows cannot lie between two */
-		const writes = [...read].filter(d => DfgVertex.isVariableDefinition(graph.getVertex(d))).flatMap(d => [d, ...Dataflow.targetsOf(graph, d, EdgeType.SideEffectOnCall)])
+		const writes = [...read].flatMap(d => [d].concat(Dataflow.targetsOf(graph, d, EdgeType.SideEffectOnCall)))
 			.filter(w => (reach.before ??= reachableTo(cfg, sites)).has(w) && (reach.after ??= reachableFrom(cfg, sites)).has(w));
-		const before = writes.length === 0 ? [] : sites.map(site => reachableTo(cfg, [site]));
-		for(const site of writes.length === 0 ? [] : sites) {
-			const after = reachableFrom(cfg, [site]);
-			const between = writes.filter(write => after.has(write));
-			/* a read passed to a call (`if(u) print(x)`) does not carry all its conditions, what encloses it does */
-			const around = [site, ...RNode.iterateParents(idMap.get(site), idMap).map(n => n.info.id)];
-			const needed = [site, ...around.flatMap(id => graph.getVertex(id)?.cds?.map(cd => cd.id) ?? [])];
-			for(const later of sites.filter((l, at) => l !== site && between.some(write => before[at].has(write)))) {
-				for(const target of needed) {
-					graph.addEdge(later, target, EdgeType.Reads);
+		if(writes.length === 0) {
+			return;
+		}
+		const numbers = new Map(writes.map((write, i) => [write, i]));
+		const own = (id: NodeId) => {
+			const number = numbers.get(id);
+			return number === undefined ? undefined : BitSet.of(number);
+		};
+		const writesAfter = new ReachSummaries<NodeId, BitSet>(id => cfg.successors(id), own, BitSet.monoid);
+		const writesBefore = new ReachSummaries<NodeId, BitSet>(id => cfg.predecessors(id), own, BitSet.monoid);
+		const later = Map.groupBy(sites, site => writesBefore.of(site));
+		for(const [after, earlier] of Map.groupBy(sites, site => writesAfter.of(site))) {
+			/* what a read after the writes needs, by the sites that need it as well, which often sit under the same conditions */
+			const needed = new DefaultMap<NodeId, Set<NodeId>>(() => new Set());
+			for(const site of earlier) {
+				needed.get(site).add(site);
+				/* a read passed to a call (`if(u) print(x)`) does not carry all its conditions, what encloses it does */
+				for(const around of [idMap.get(site), ...RNode.iterateParents(idMap.get(site), idMap)]) {
+					for(const { id } of graph.getVertex(around?.info.id ?? site)?.cds ?? []) {
+						needed.get(id).add(site);
+					}
+				}
+			}
+			for(const site of later.entries().filter(([before]) => (after & before) !== 0n).flatMap(([, sites]) => sites)) {
+				for(const [target, by] of needed.entries()) {
+					if(by.size > 1 || !by.has(site)) {
+						graph.addEdge(site, target, EdgeType.Reads);
+					}
 				}
 			}
 		}
@@ -308,17 +343,17 @@ export const Deferred = {
 			if(writes) {
 				/* a write of the bound name replaces the binding, so a read it definitely reaches sees only it */
 				const shadows = forces !== undefined && name === bindingName && graph.getVertex(node)?.cds === undefined;
-				let seen = false;
+				const linked = reach.writes ??= new Set();
 				for(const use of reachedByAForceNamed(name)) {
 					if(own.has(use)) {
 						continue;
 					}
 					graph.addEdge(use, node, EdgeType.Reads);
 					/* the write only happens because a force runs it, which is linked once however many uses see it */
-					for(const site of seen ? [] : forces?.sites ?? []) {
+					for(const site of linked.has(node) ? [] : forces?.sites ?? []) {
 						graph.addEdge(node, site, EdgeType.Reads);
 					}
-					seen = true;
+					linked.add(node);
 					if(shadows && alwaysAfterAForce(use)) {
 						graph.removeEdgeType(use, forces.binding, EdgeType.Reads);
 					}
@@ -336,12 +371,28 @@ export const Deferred = {
 		}
 		/* the callees read where they are forced too, with what is written until then */
 		const run = getOrSet(reach.run ??= new WeakMap(), index.definitions, () => new Set<NodeId>());
-		for(const [read, fn] of forces === undefined ? [] : freeReadsOf(graph, within.flatMap(([node, , writes]) => writes ? [] : index.called(node)), index.called, run)) {
-			const readName = Identifier.getName(Identifier.make(NodeId.recoverBareName(read, idMap) ?? ''));
-			for(const definition of seenByAForceNamed(readName).filter(d => visibleFrom(fn, d, graph, idMap))) {
-				graph.addEdge(read, definition, EdgeType.Reads);
+		const running = new Set(forces === undefined ? [] : within.flatMap(([node, , writes]) => writes ? [] : index.called(node)).map(f => f.id));
+		/* added at the end, as a read linked for one function would else count as bound within the functions around it */
+		const reads = new PendingEdges();
+		for(const fn of running) {
+			if(run.has(fn)) {
+				continue;
+			}
+			run.add(fn);
+			const { calls, uses } = index.bodyOf(fn);
+			for(const f of calls.flatMap(index.called)) {
+				running.add(f.id);
+			}
+			for(const [name, named] of uses) {
+				const definitions = seenByAForceNamed(name).filter(d => visibleFrom(fn, d, graph, idMap));
+				for(const use of definitions.length === 0 ? [] : named) {
+					for(const definition of readsFromOutside(graph, use, fn) ? definitions : []) {
+						reads.add(use, definition, EdgeType.Reads);
+					}
+				}
 			}
 		}
+		reads.applyTo(graph);
 	}
 } as const;
 

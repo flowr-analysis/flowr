@@ -20,6 +20,7 @@ describe('Transitivity of call targets, global state writes and sourcing, checke
 		callsLikeR(parser, 'an R6 method', 'library(R6)\nC <- R6Class("C", public = list(go = function()\n  1))\no <- C$new()\ninvisible(o$go())\ncat("ok")', '$31', ['2@function']);
 		callsLikeR(parser, 'a function returned by Reduce', 'h <- function(x)\n  x\ncomp <- Reduce(function(f, g) function(x) g(f(x)), list(h, h))\ninvisible(comp(1))\ncat("ok")', '3:43', ['1@function']);
 		callsLikeR(parser, 'eval of a constructed call', 'f <- function()\n  1\ninvisible(eval(call("f")))\ncat("ok")', '3@eval', ['1@function']);
+		callsLikeR(parser, 'the string of the dots names no function', 'h <- function() 1\nkeep <- function(...) list(...)\ninvisible(keep(function() 2))\nf <- if(length("a") == 0) "..." else h\ninvisible(f())\ncat("ok")', '5@f', ['1@function'], {}, ['3@function']);
 	}));
 
 	describe('global state writes', () => testing(['functions-with-global-side-effects'], () => {

@@ -5,6 +5,7 @@ import { DfEdge, EdgeType } from './edge';
 import type { DataflowGraph } from './graph';
 import type { GraphView } from './graph-view';
 import { DfgVertex } from './vertex';
+import { limits } from '../limits';
 
 /** Tells the function strictly around a vertex, `undefined` at the top. */
 type EnclosingFunctionOf = (id: NodeId) => NodeId | undefined;
@@ -111,8 +112,14 @@ export class ValueHolders {
 		return false;
 	}
 
-	/** Follows the edges the graph `gained` as well as those entering every holder not looked at yet, returns the holders looked at for the first time. */
-	public extend(gained: readonly GainedEdge[] = []): readonly NodeId[] {
+	/** Follows the value of `id` as well, from anywhere in the function it is in. */
+	public join(id: NodeId): void {
+		this.have(this.functionOf(id));
+		this.hold(id);
+	}
+
+	/** Follows the edges the graph `gained` as well as those entering every holder not looked at yet, returns the holders looked at for the first time, or `undefined` if there are more than `most`. */
+	public extend(gained: readonly GainedEdge[] = [], most = Infinity): readonly NodeId[] | undefined {
 		for(const { by, holder } of gained) {
 			const edge = this.holders.has(holder) ? this.graph.edgesFrom(by).get(holder) : undefined;
 			if(edge !== undefined) {
@@ -121,6 +128,9 @@ export class ValueHolders {
 		}
 		const added = this.pending;
 		for(const holder of added) {
+			if(this.holders.size > most) {
+				return undefined;
+			}
 			for(const [by, edge] of this.graph.edgesTo(holder)) {
 				if(!this.isSettled(by, holder)) {
 					this.follow(by, holder, edge);
@@ -141,7 +151,7 @@ export class ValueHolders {
 	}
 
 	private isHanded(call: NodeId): boolean {
-		for(const [argument, edge] of this.graph.edgesFrom(call)) {
+		for(const [argument, edge] of this.graph.edgesWith(call, EdgeType.Argument)) {
 			if(DfEdge.includesType(edge, EdgeType.Argument) && this.holders.has(argument)) {
 				return true;
 			}
@@ -195,6 +205,8 @@ export abstract class HolderPicks<T> implements GraphView {
 	private readonly gains =     new GainedEdges();
 	/** by the vertex the value is from */
 	private readonly flows =     new Map<NodeId, PickedFlow<T>>();
+	/** the flow of all values with more than `limits.steps` holders, most of which they share */
+	private wide?:               PickedFlow<T>;
 	/** by the holders it was picked from, as many values share all of these */
 	private readonly picks =     new Map<string, readonly T[]>();
 
@@ -208,17 +220,19 @@ export abstract class HolderPicks<T> implements GraphView {
 
 	/** What there is to pick from the holders of the value of `start`. The array stays the same until there is more, and is shared by all values finding the same. */
 	public of(start: NodeId): readonly T[] {
-		const picked = getOrSet(this.flows, start, () => ({
-			flow:       new ValueHolders(this.graph, new Set([start]), this.functionOf),
-			pickedFrom: new Set<NodeId>(),
-			picked:     [],
-			followed:   this.gains.count
-		}));
+		const picked = getOrSet(this.flows, start, () => this.flowOf(start));
 		const gained = this.gains.enteringSince(picked.followed, picked.flow.holders);
 		picked.followed = this.gains.count;
+		const added = picked.flow.extend(gained, picked === this.wide ? undefined : limits.steps);
+		if(added === undefined) {
+			this.wide ??= this.flowOf(start);
+			this.wide.flow.join(start);
+			this.flows.set(start, this.wide);
+			return this.of(start);
+		}
 
 		const found: T[] = [];
-		for(const holder of picked.flow.extend(gained)) {
+		for(const holder of added) {
 			const more = this.pick(holder);
 			if(more !== undefined) {
 				found.push(more);
@@ -230,6 +244,15 @@ export abstract class HolderPicks<T> implements GraphView {
 			picked.picked = getOrSet(this.picks, sharedBy, () => picked.picked.concat(found));
 		}
 		return picked.picked;
+	}
+
+	private flowOf(start: NodeId): PickedFlow<T> {
+		return {
+			flow:       new ValueHolders(this.graph, new Set([start]), this.functionOf),
+			pickedFrom: new Set<NodeId>(),
+			picked:     [],
+			followed:   this.gains.count
+		};
 	}
 
 	public gained(by: NodeId, holder: NodeId, types: EdgeType | number): void {
@@ -247,10 +270,14 @@ export abstract class HolderPicks<T> implements GraphView {
 				this.flows.delete(start);
 			}
 		}
+		if(this.wide?.flow.holders.has(holder)) {
+			this.wide = undefined;
+		}
 	}
 
 	public cleared(): void {
 		this.flows.clear();
+		this.wide = undefined;
 		this.picks.clear();
 		this.gains.clear();
 	}

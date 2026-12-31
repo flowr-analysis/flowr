@@ -48,6 +48,7 @@ import { RUnaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op'
 import { RExpressionList } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { resolveAsField } from './resolve-field';
 import { mayRunDefinition } from '../../internal/linker';
+import { limits } from '../../limits';
 
 /** The {@link BuiltInEvalHandler} the given name resolves to in the current environment, just like the {@link BuiltInIdentifierDefinition#processor} a call resolves to; `undefined` if the name is shadowed by a user definition or its built-in declares no handler. */
 function evalHandlerOf(name: Identifier, environment: REnvironmentInformation | undefined, ctx: ReadOnlyFlowrAnalyzerContext): BuiltInEvalHandler | undefined {
@@ -270,15 +271,11 @@ export function resolveAsSeq(args: BuiltInEvalHandlerArgs): ValueVector<Lift<Val
 	return sequence === undefined ? Top : vectorFrom(sequence.map(liftScalar));
 }
 
-/** How many elements of a sequence are worth naming one by one. */
-const MaxSequenceLength = 4096;
-
-
 /** The elements `from:to` runs over, counting down whenever `to` is the smaller one, and stopping before it would pass `to` (`1:3.5` ends at `3`). */
 function createNumberSequence(start: RNumberValue, end: RNumberValue): RNumberValue[] | undefined {
 	if(!Number.isFinite(start.num) || !Number.isFinite(end.num)) {
 		return undefined;
-	} else if(Math.floor(Math.abs(end.num - start.num)) + 1 > MaxSequenceLength) {
+	} else if(Math.floor(Math.abs(end.num - start.num)) + 1 > limits.steps) {
 		return undefined;
 	}
 	const step = start.num <= end.num ? 1 : -1;

@@ -56,6 +56,10 @@ export default [...flowr, {
 	files:   ['src/**/*.ts', 'scripts/**/*.ts'],
 	ignores: ['src/abstract-interpretation/**'],
 	rules:   {
-		'no-restricted-syntax': ['error', { selector: "CallExpression[callee.property.name='forEach']", message: 'Use `for ... of` instead of `forEach`, it reads better and can be left early.' }]
+		'no-restricted-syntax': ['error',
+			{ selector: "CallExpression[callee.property.name='forEach']", message: 'Use `for ... of` instead of `forEach`, it reads better and can be left early.' },
+			{ selector: "CallExpression[callee.property.name=/^(outgoing|ingoing)Edges$/]:matches([callee.object.name='graph'], [callee.object.property.name='graph']):not([callee.object.object.name='cfg'])", message: 'Use `edgesFrom` or `edgesTo` to read the edges of a dataflow graph, `outgoingEdges` drops what the graph keeps by edge type.' },
+			{ selector: "ForOfStatement[right.callee.property.name=/^edges(From|To)$/] > BlockStatement.body[body.length=1] > IfStatement > :matches(CallExpression.test[callee.property.name='includesType'], LogicalExpression.test[operator='&&'] CallExpression.left[callee.property.name='includesType'])", message: 'Use `edgesWith` or `edgesToWith` to look at the edges of some types only (and keep the check, they may hand back others as well).' }
+		]
 	}
 }];

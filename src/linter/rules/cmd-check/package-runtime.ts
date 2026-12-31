@@ -96,8 +96,6 @@ interface Definitions {
 	readonly metadata: boolean
 }
 
-const AssignmentOperators: ReadonlySet<string> = new Set(['<-', '=', '->', '<<-']);
-
 /** the names the top level of the package code binds, including the generics `setGeneric` creates */
 function definitionsOf(ast: NormalizedAst, pkg: PackageInfo, data: readonly BrandedIdentifier[], declaring: ReadonlySet<BrandedIdentifier>): Definitions {
 	const names = new Set<BrandedIdentifier>(data);
@@ -126,14 +124,15 @@ function definitionsOf(ast: NormalizedAst, pkg: PackageInfo, data: readonly Bran
 			}
 			continue;
 		}
-		if(!RBinaryOp.is(node) || !AssignmentOperators.has(node.operator)) {
+		const assigned = RBinaryOp.assignment(node);
+		if(assigned === undefined) {
 			continue;
 		}
 		/* `a <- b <- 1` binds both, and a branch or block of the top level binds there as well */
-		if(!RNode.iterateParents(node, idMap).every(p => RExpressionList.is(p) || RIfThenElse.is(p) || RBinaryOp.is(p) && AssignmentOperators.has(p.operator))) {
+		if(!RNode.iterateParents(node, idMap).every(p => RExpressionList.is(p) || RIfThenElse.is(p) || RBinaryOp.assignment(p) !== undefined)) {
 			continue;
 		}
-		const name = symbolOrStringName(node.operator === '->' ? node.rhs : node.lhs);
+		const name = symbolOrStringName(assigned.target);
 		if(name !== undefined) {
 			names.add(name);
 		}

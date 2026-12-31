@@ -5,7 +5,7 @@ import { RComment } from '../r-bridge/lang-4.x/ast/model/nodes/r-comment';
 import { RLineDirective } from '../r-bridge/lang-4.x/ast/model/nodes/r-line-directive';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
-import { RawRType, RType } from '../r-bridge/lang-4.x/ast/model/type';
+import { RType } from '../r-bridge/lang-4.x/ast/model/type';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
@@ -14,7 +14,7 @@ import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { EmptyArgument, RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RPipe } from '../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
 import { Identifier } from '../dataflow/environments/identifier';
-import { OperatorUsedAs } from '../dataflow/environments/default-builtin-config/base-operators';
+import { AssignmentKind } from '../dataflow/environments/default-builtin-config/base-operators';
 
 type Node = RNode<ParentInformation>;
 /** A node as the detectors see it, including the empty argument of `f(, x)`. */
@@ -67,16 +67,6 @@ export interface CloneTree {
 	readonly size:  readonly number[];
 	/** the names function definitions (by preorder index) are bound to */
 	readonly names: ReadonlyMap<number, string>;
-}
-
-/** The target and value of an assignment as the operator database describes it, `undefined` for other nodes. */
-export function assignment(n: Node): { readonly target: Node, readonly value: Node, readonly super: boolean } | undefined {
-	const facts = RBinaryOp.is(n) ? RBinaryOp.getOperatorInfo(n) : undefined;
-	if(!RBinaryOp.is(n) || facts?.usedAs !== OperatorUsedAs.Assignment) {
-		return undefined;
-	}
-	const right = facts.stringUsedInRAst === RawRType.RightAssign;
-	return { target: right ? n.rhs : n.lhs, value: right ? n.lhs : n.rhs, super: facts.capabilities.some(c => c.startsWith('super-')) };
 }
 
 /** The identifier or constant of a leaf, empty for other nodes. */
@@ -144,8 +134,8 @@ function present(n: Node, canonical: boolean, inline: InlinePlan | undefined): C
 			return { ...n, operator: n.operator === '@' ? '@' : '$', access: [{ ...a, name: undefined, value: symbol }] };
 		}
 		case RType.BinaryOp: {
-			const a = assignment(n);
-			return a ? { ...n, operator: a.super ? '<<-' : '<-', lhs: a.target, rhs: a.value } : n;
+			const a = RBinaryOp.assignment(n);
+			return a ? { ...n, operator: a.kind === AssignmentKind.Super ? '<<-' : '<-', lhs: a.target, rhs: a.value } : n;
 		}
 		case RType.Symbol: {
 			const text = leafText(n);
@@ -184,7 +174,7 @@ export function cloneTree({ file, root, inline }: CloneAst, perspective: ClonePe
 		if(name !== undefined && n !== EmptyArgument && RFunctionDefinition.is(n)) {
 			names.set(i, name);
 		}
-		const a = n === EmptyArgument ? undefined : assignment(n);
+		const a = n === EmptyArgument ? undefined : RBinaryOp.assignment(n);
 		const bound = a && RSymbol.is(a.target) && RFunctionDefinition.is(a.value) ? leafText(a.target) : undefined;
 		for(const c of children) {
 			visit(c, bound);

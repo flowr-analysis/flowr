@@ -1,3 +1,4 @@
+import { symbolOrStringName } from '../../../dataflow/internal/process/functions/call/built-in/built-in-library';
 import { escapeRegex } from '../../../util/text/strings';
 import { scanRCode, splitRCodeArgs } from '../../../util/text/args';
 import { contentOf } from '../../../dataflow/eval/values/string/string-constants';
@@ -14,7 +15,6 @@ import type { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import type { ParentInformation } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
-import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RNumber } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-number';
 import { RStringValue } from '../../../r-bridge/lang-4.x/convert-values';
@@ -257,28 +257,29 @@ export const DOCUMENTATION_MISMATCH = {
 
 		let consideredObjects = 0;
 		if(config.checkUndocumented && (pages.length > 0 || (pkg.namespace !== undefined && config.requireDocumentation))) {
-			const aliases = new Set(pages.flatMap(p => p.page.aliases));
-			const seen = new Set<string>();
+			const aliases: ReadonlySet<BrandedIdentifier> = new Set(pages.flatMap(p => p.page.aliases));
+			const seen = new Set<BrandedIdentifier>();
 			for(const file of normalize.ast.files) {
 				if(!pkg.isPackageCode(file.filePath)) {
 					continue;
 				}
 				for(const stmt of file.root.children) {
-					if(!RBinaryOp.is(stmt) || !['<-', '=', '<<-'].includes(stmt.operator) || !RSymbol.is(stmt.lhs) && !RString.is(stmt.lhs)) {
+					const target = RBinaryOp.assignment(stmt)?.target;
+					const name = symbolOrStringName(target);
+					if(target === undefined || name === undefined) {
 						continue;
 					}
-					const name = RSymbol.is(stmt.lhs) ? Identifier.getName(stmt.lhs.content) : stmt.lhs.content.str;
 					const exported = pkg.namespace === undefined || isExportedInInfo(name, { ...pkg.namespace, exportS3Generics: new Map() }) !== false;
 					if(seen.has(name) || name.startsWith('.') || !exported) {
 						continue;
 					}
 					seen.add(name);
 					consideredObjects++;
-					const loc = SourceLocation.fromNode(stmt.lhs);
+					const loc = SourceLocation.fromNode(target);
 					if(!aliases.has(name) && loc !== undefined) {
 						results.push({
 							certainty:  LintingResultCertainty.Certain,
-							involvedId: stmt.lhs.info.id,
+							involvedId: target.info.id,
 							loc,
 							kind:       'undocumented-object',
 							name,

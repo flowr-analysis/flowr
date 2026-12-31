@@ -25,9 +25,6 @@ import { metaSince } from '../../query-meta';
 /** the pipes that hand their left side to the call on their right as its data */
 const Pipes = new Set(['|>', '%>%', '%<>%', '%T>%', '%$%']);
 
-/** the operators binding a value to a name, whose sides are no data of the call that is evaluated within */
-const Assignments = new Set(['<-', '=', '<<-', '->', '->>', ':=']);
-
 /** the innermost node whose code holds `line`:`col`, where a cursor just past a name still counts as within it */
 function innermostAt(idMap: AstIdMap, line: number, col: number, file: string | undefined): RNodeWithParent | undefined {
 	let best: RNodeWithParent | undefined;
@@ -115,7 +112,8 @@ function framesFor(node: RNodeWithParent, idMap: AstIdMap, dfg: DataflowGraph): 
 			if(outer !== undefined && RBinaryOp.is(outer) && outer.operator === '+' && outer.rhs === ancestor) {
 				level.push(...leftLayers(outer.lhs));
 			}
-			if(!(op !== undefined && (Pipes.has(op) || Assignments.has(op)))) {
+			/* neither side of an assignment is data of the call evaluated within */
+			if(!(op !== undefined && Pipes.has(op)) && RBinaryOp.assignment(ancestor) === undefined) {
 				candidates.push(level);
 			}
 		}

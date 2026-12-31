@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-31, 07:31:24 UTC (v2.17.24), do not edit directly._
 <h2 id="Data Columns Query">Data Columns Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the columns of a data frame that can be written at a position, as an editor offers them to complete.\
@@ -13,7 +13,7 @@ like `geom_point(aes(...))`, an argument of what it is added to. Its columns com
 which also knows the data sets R finds as lazy data, like `penguins` of `datasets` or `starwars` of `dplyr` (once loaded, or as `dplyr::starwars`).
 
 The query asks for the columns at each position given as a line and a column. For each position, `columns` lists every column that may be written there (those surely present first),
-`context` says how they are written (`access` or `masked`, see <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/data-columns-query/data-columns-query-format.ts#L196"><code><span title="How the columns can be written at the position.">DataColumnsContext</span></code></a>),
+`context` says how they are written (`access` or `masked`, see <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/data-columns-query/data-columns-query-format.ts#L194"><code><span title="How the columns can be written at the position.">DataColumnsContext</span></code></a>),
 and `frames` names each data frame in reach with the columns it surely has (`must`), may have (`may`), and whether there are no others (`exact`).
 
 The position has to fall within a node. An editor completing a name not typed yet, as in `filter(penguins, )`, inserts a placeholder name at the cursor first.
@@ -29,7 +29,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/data-columns-query/data-columns-query-format.ts#L226"><code>DataColumnsQueryResult</code></a>:
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/data-columns-query/data-columns-query-format.ts#L224"><code>DataColumnsQueryResult</code></a>:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -60,7 +60,7 @@ penguins |> filter(year > 2008, bi)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **data-columns** (4 ms)\
+Query: **data-columns** (3 ms)\
 &nbsp;&nbsp;&nbsp;╰ **2:34** (masked of penguins): species, island, bill_len, bill_dep, flipper_len, body_mass, sex, year
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
@@ -88,7 +88,7 @@ starwars$ma
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **data-columns** (1 ms)\
+Query: **data-columns** (2 ms)\
 &nbsp;&nbsp;&nbsp;╰ **2:12** (access of starwars): name, height, mass, hair_color, skin_color, eye_color, birth_year, sex, gender, homeworld, species, films, vehicles, starships
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
@@ -105,6 +105,6 @@ Query: **data-columns** (1 ms)\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Data Columns Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/data-columns-query/data-columns-query-format.ts#L141"><code><span title="Executes data columns queries: the data frame shape inference runs once for all of them.">executeDataColumnsQuery</span></code></a>.
+The Data Columns Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/data-columns-query/data-columns-query-format.ts#L139"><code><span title="Executes data columns queries: the data frame shape inference runs once for all of them.">executeDataColumnsQuery</span></code></a>.
 
 </details>

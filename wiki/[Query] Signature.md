@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-27, 10:24:57 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-31, 07:31:24 UTC (v2.17.24), do not edit directly._
 <h2 id="Signature Query">Signature Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Inspects the signature database: packages, function signatures, source and documentation links.\
@@ -129,7 +129,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **signature** (60 ms)\
+Query: **signature** (41 ms)\
 &nbsp;&nbsp;&nbsp;╰ **stats**::**sd** v4.5.0\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **sd**(_x_, _na.rm_ = _FALSE_)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _contracts of R 4.6.1, updated 2026-11-17_\
@@ -170,7 +170,7 @@ x <- 1
 
 Query: **signature** (3 ms)\
 &nbsp;&nbsp;&nbsp;╰ **23765** packages across 3 sources\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **2958** names come from flowR's built-in configuration _(the [flowR built-in] fallback, answered even when no database records them)_\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **2962** names come from flowR's built-in configuration _(the [flowR built-in] fallback, answered even when no database records them)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ current v2_ (2026-07-19)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ base v2_ (2026-07-19)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ history v2_ (2026-07-19)_\
@@ -182,7 +182,7 @@ Query: **signature** (3 ms)\
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
 ```json
-{"signature":{".meta":{},"databases":[{"scope":"current","version":2,"date":"2026-07-19"},{"scope":"base","version":2,"date":"2026-07-19"},{"scope":"history","version":2,"date":"2026-07-19"}],"packageCount":23765,"sourceCount":3,"shards":[{"id":"base-current","compressed":true,"accessed":true,"unpacked":true},{"id":"base-full","compressed":true,"accessed":true,"unpacked":true},{"id":"current-top","compressed":true,"accessed":true,"unpacked":true},{"id":"current-rest","compressed":true,"accessed":false,"unpacked":false},{"id":"history-rest","compressed":true,"accessed":true,"unpacked":true}],"builtInCount":2958},".meta":{}}
+{"signature":{".meta":{},"databases":[{"scope":"current","version":2,"date":"2026-07-19"},{"scope":"base","version":2,"date":"2026-07-19"},{"scope":"history","version":2,"date":"2026-07-19"}],"packageCount":23765,"sourceCount":3,"shards":[{"id":"base-current","compressed":true,"accessed":true,"unpacked":true},{"id":"base-full","compressed":true,"accessed":true,"unpacked":true},{"id":"current-top","compressed":true,"accessed":true,"unpacked":true},{"id":"current-rest","compressed":true,"accessed":false,"unpacked":false},{"id":"history-rest","compressed":true,"accessed":true,"unpacked":true}],"builtInCount":2962},".meta":{}}
 ```
 
 </details>
@@ -203,7 +203,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **signature** (1903 ms)\
+Query: **signature** (1634 ms)\
 &nbsp;&nbsp;&nbsp;╰ **base** _(x, pos, envir, mode, inherits)_ _(R/get.R:26)_\
 &nbsp;&nbsp;&nbsp;╰ **config** _(value, config, file, use_parent)_ _(R/get.R:43)_\
 &nbsp;&nbsp;&nbsp;╰ **crmPack**\

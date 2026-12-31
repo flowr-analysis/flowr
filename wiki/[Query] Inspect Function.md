@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-26, 20:12:47 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-31, 07:31:24 UTC (v2.17.24), do not edit directly._
 <h2 id="Inspect Function Query">Inspect Function Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Reports what flowR knows about the functions of a program: recursion, higher-order functions, exceptions, what they and their formals do, and what they ask of their calls.\
@@ -108,7 +108,7 @@ per formal what a call has to give and what holds of it, and what relates severa
 
 #### Reading the result
 
-The result maps each function the program defines to its <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/function-guards.ts#L91"><code><span title="What a function asks for of the calls it can return from, see guardsOfFunctions .">FunctionGuards</span></code></a> (see the result format below).
+The result maps each function the program defines to its <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/function-guards.ts#L92"><code><span title="What a function asks for of the calls it can return from, see guardsOfFunctions .">FunctionGuards</span></code></a> (see the result format below).
 The most telling part is its `formals`, what the conditions together claim of each formal as a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/guard-claims.ts#L20"><code><span title="What a call that returns normally has made sure of one of the formals of a function, each read off the guards. A field left out claims nothing.">FormalClaim</span></code></a>:
 
 | field | a normal return makes sure that |

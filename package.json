@@ -173,8 +173,8 @@
     }
   },
   "overrides": {
-    "glob": "^14.0.2",
-    "minimatch": "^11.0.12",
+    "glob": "^15.0.20",
+    "minimatch": "^11.0.31",
     "typedoc": {
       "minimatch": "^10.2.5"
     },
@@ -222,7 +222,7 @@
     "commonmark": "^0.31.2",
     "ignore": "^5.3.2",
     "joi": "^18.0.1",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^4.3.3",
     "lz-string": "^1.5.0",
     "object-hash": "^3.0.0",
     "object-sizeof": "^2.6.5",
@@ -233,7 +233,7 @@
     "ts-essentials": "~10.1.1",
     "tslog": "^4.10.2",
     "web-tree-sitter": "^0.24.7",
-    "ws": "^8.18.0"
+    "ws": "^8.23.4"
   },
   "allowScripts": {
     "@davisvaughan/tree-sitter-r": true,

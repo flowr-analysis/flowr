@@ -57,11 +57,13 @@ COPY ./package.json ./package-lock.json /app/
 # install deps, make new user and clean up the test files; but no R!
 # the optional deps ship in the image on purpose (quad export needs `n3`), only the dev ones are dropped
 # upgrade the base packages first, a pinned base image otherwise ships whatever openssl it was built with
+# npm is only needed for the install, drop it afterward as it bundles its own (often outdated) dependencies
 RUN apk upgrade --no-cache && \
     npm ci --omit=dev --ignore-scripts && npm cache clean --force && \
     rm -rf /app/package.json /app/node_modules/**/*.md /app/node_modules/.bin  \
            /app/node_modules/**/LICENSE /app/package-lock.json \
-           /app/**/tsconfig.tsbuildinfo /app/**/*.d.ts /app/test/* && \
+           /app/**/tsconfig.tsbuildinfo /app/**/*.d.ts /app/test/* \
+           /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx && \
     addgroup -S flowr && adduser -S flowr -G flowr && \
     mkdir -p /app/.compile-cache && chown -R flowr:flowr /app/.compile-cache
 USER flowr
